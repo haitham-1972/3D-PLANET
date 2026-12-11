@@ -1,0 +1,225 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { go } from "@/components/PreviewNav";
+import { useLang } from "@/lib/i18n";
+import { QUALITY } from "@/lib/data";
+import { useCatalog } from "@/lib/catalog";
+import { LITHO, loadImage, renderLitho, sampleImage, lithoPanelGeometry } from "@/lib/lithophane";
+import { ModelViewer } from "@/components/ModelViewer";
+import { download, stlBlob } from "@/lib/scan";
+import type * as THREE from "three";
+import { useCart } from "@/lib/cart";
+import { PageHero } from "@/components/Section";
+import { Icon } from "@/components/Icon";
+import { LithoPreview3D, type LithoShape } from "@/components/LithoPreview3D";
+
+const SHAPES: { id: LithoShape; ar: string; en: string }[] = [
+  { id: "lamp", ar: "مصباح", en: "Lamp" }, { id: "shadow", ar: "صورة الظل", en: "Shadow Picture" },
+  { id: "sphere", ar: "كرة", en: "Sphere" }, { id: "cylinder", ar: "أسطوانة", en: "Cylinder" },
+  { id: "heart", ar: "قلب", en: "Heart" }, { id: "cube", ar: "مكعب", en: "Cube" },
+  { id: "star", ar: "نجمة", en: "Star" }, { id: "panel", ar: "لوحة", en: "Panel" },
+];
+
+export default function AiImageTo3D() {
+  const { t, p, aed } = useLang();
+  const { add } = useCart();
+  const { settings } = useCatalog();
+  const LITHOPHANE_PRICE = settings.services.lithophane;
+  const router = useRouter();
+  const [sources, setSources] = useState<(CanvasImageSource | null)[]>([null, null, null, null]);
+  const [names, setNames] = useState<string[]>(["", "", "", ""]);
+  const [shape, setShape] = useState<LithoShape>("lamp");
+  const [lit, setLit] = useState(85);
+  const [boost, setBoost] = useState(true);
+  const [faces, setFaces] = useState<HTMLCanvasElement[]>([]);
+  const [version, setVersion] = useState(0);
+  const [drag, setDrag] = useState(false);
+  const thumbs = useRef<(HTMLCanvasElement | null)[]>([]);
+  const replaceSlot = useRef<number | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [view, setView] = useState<"lit" | "model">("lit");
+  const [side, setSide] = useState(0);
+  const [panel, setPanel] = useState<THREE.BufferGeometry | null>(null);
+
+  useEffect(() => { setFaces([0, 1, 2, 3].map(() => document.createElement("canvas"))); }, []);
+  useEffect(() => {
+    if (!faces.length) return;
+    const first = sources.find(Boolean) ?? null;
+    faces.forEach((c, i) => {
+      renderLitho(sources[i] ?? first ?? sampleImage(i), lit / 100, boost, c);
+      const th = thumbs.current[i];
+      if (th) { th.width = th.height = 160; th.getContext("2d")!.drawImage(c, 0, 0, 160, 160); }
+    });
+    setVersion((v) => v + 1);
+  }, [faces, sources, lit, boost]);
+
+  useEffect(() => {
+    if (view !== "model") return;
+    let alive = true;
+    const first = sources.find(Boolean) ?? null;
+    const src = sources[side] ?? first ?? (faces.length ? sampleImage(side) : null);
+    lithoPanelGeometry(src, boost).then((g) => { g.rotateX(Math.PI / 2); if (alive) setPanel(g); }); // stand upright for viewing
+    return () => { alive = false; };
+  }, [view, side, sources, boost, faces]);
+
+  const slots = shape === "lamp" ? 4 : 1;
+  const filled = sources.slice(0, slots).filter(Boolean).length;
+
+  async function addFiles(files: FileList | File[]) {
+    const list = Array.from(files).filter((f) => /image\/(jpeg|png)/.test(f.type));
+    if (!list.length) return;
+    const next = [...sources]; const nn = [...names];
+    for (const f of list) {
+      let slot = replaceSlot.current ?? next.findIndex((s, i) => !s && i < slots);
+      if (slot === -1 || slot == null) slot = 0;
+      next[slot] = await loadImage(f); nn[slot] = f.name; replaceSlot.current = null;
+    }
+    setSources(next); setNames(nn);
+  }
+
+  const flow = [t("ارفع صورة", "Upload photo"), t("اختار الشكل", "Choose shape"), t("شوف المعاينة مضاءة", "See lit preview"), t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`), t("نطبع", "Print")];
+  const stepNow = filled === 0 ? 0 : 2;
+
+  return (
+    <>
+      <PageHero title={t("ذكاء اصطناعي: من صورة إلى 3D", "AI IMAGE TO 3D")} sub={t("حوّل أي صورة لمجسم 3D مضيء بالذكاء الاصطناعي", "Turn any photo into 3D with AI")}>
+        <ol className="mt-6 flex flex-wrap gap-2">
+          {flow.map((s, i) => <li key={s} className={`chip text-sm ${i < stepNow ? "bg-emerald-500/15 text-emerald-300" : i === stepNow ? "grad text-white" : "bg-white/5 text-muted"}`}>{i + 1}. {s}</li>)}
+        </ol>
+      </PageHero>
+
+      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-8 lg:grid-cols-[1.15fr_1fr]">
+        {/* preview */}
+        <div className="lg:sticky lg:top-28 lg:self-start">
+          <div className="overflow-hidden rounded-3xl border border-line bg-[#07081a]">
+            <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+              <div className="flex gap-1 rounded-full bg-white/5 p-1 text-sm">
+                {([["lit", t("معاينة مضاءة", "Lit preview")], ["model", t("المجسم 3D", "3D model")]] as const).map(([v, l]) => (
+                  <button key={v} onClick={() => setView(v)} className={`min-h-9 rounded-full px-3 font-bold ${view === v ? "bg-violet text-white" : "text-muted"}`}>{l}</button>
+                ))}
+              </div>
+              {view === "model" && slots > 1 && (
+                <div className="flex gap-1">
+                  {[0, 1, 2, 3].map((i) => (
+                    <button key={i} onClick={() => setSide(i)} aria-label={t(`الجانب ${i + 1}`, `Side ${i + 1}`)} className={`h-9 w-9 rounded-full text-sm font-black ${side === i ? "grad text-white" : "bg-white/5 text-muted"}`}>{i + 1}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {view === "lit"
+              ? faces.length > 0 && <LithoPreview3D shape={shape} faces={faces} version={version} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
+              : <ModelViewer geometry={panel} color="#f1ece0" className="h-[340px] sm:h-[460px]" />}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm">
+              {view === "lit"
+                ? <><span className="font-bold">{t("هيك بيطلع مع الضو من الخلف", "How it looks lit from behind")}</span><span className="text-muted">{t("اسحب للتدوير", "Drag to rotate")}</span></>
+                : <>
+                    <span className="text-muted" dir="ltr">{LITHO.side}×{LITHO.side} mm · {LITHO.thinnest}–{LITHO.thickest} mm · rim {LITHO.rim} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>
+                    {panel && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => download(stlBlob(panel), `3dplanet-lithophane-side${side + 1}.stl`)}><Icon name="download" className="h-4 w-4" />STL</button>}
+                  </>}
+            </div>
+          </div>
+        </div>
+
+        {/* controls */}
+        <div className="space-y-6">
+          {/* upload */}
+          <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
+            onClick={() => { replaceSlot.current = null; fileInput.current?.click(); }}
+            className={`cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
+            <Icon name="image" className="mx-auto h-10 w-10 text-violet" />
+            <p className="mt-2 text-lg font-black">{t("اسحب وأفلت الصور هنا", "Drag & Drop photos here")}</p>
+            <p className="text-sm text-muted">JPG, PNG · {t("أو اضغط للاختيار", "or tap to choose")}</p>
+            <input ref={fileInput} type="file" accept="image/jpeg,image/png" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          </div>
+
+          {/* shape */}
+          <div>
+            <h2 className="mb-2 font-black">{t("اختار الشكل", "Choose Shape")}</h2>
+            <div className="grid grid-cols-4 gap-2">
+              {SHAPES.map((s) => (
+                <button key={s.id} onClick={() => setShape(s.id)} className={`min-h-12 rounded-xl border px-1 py-2 text-sm font-bold ${shape === s.id ? "border-violet bg-violet/20" : "border-line bg-white/5 text-muted"}`}>
+                  {t(s.ar, s.en)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* lamp configurator */}
+          <div className="rounded-3xl border border-line bg-card p-5">
+            <h2 className="font-black">{shape === "lamp" ? t("مصباح ليثوفين مكعب", "Lamp Lithophane Configurator") : t(`ليثوفين ${SHAPES.find((s) => s.id === shape)!.ar}`, `${SHAPES.find((s) => s.id === shape)!.en} lithophane`)}</h2>
+            {shape === "lamp" && (
+              <p className="mt-1 text-sm text-muted" dir="auto">
+                {t(`مصباح مكعب · 4 جوانب · صورة لكل جانب · ${LITHO.side} مم لكل جانب · إطار ${LITHO.rim} مم · أرق نقطة ${LITHO.thinnest} مم`, `Cube Lamp · 4 sides · one photo per side · ${LITHO.side}mm each · Rim ${LITHO.rim}mm · Thinnest ${LITHO.thinnest}mm`)}
+              </p>
+            )}
+            <div className={`mt-4 grid gap-3 ${slots > 1 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2"}`}>
+              {Array.from({ length: slots }, (_, i) => (
+                <button key={i} onClick={() => { replaceSlot.current = i; fileInput.current?.click(); }} className="group text-start">
+                  <div className="relative aspect-square overflow-hidden rounded-2xl border border-line bg-black">
+                    <canvas ref={(el) => { thumbs.current[i] = el; }} className="h-full w-full" />
+                    {!sources[i] && <span className="absolute inset-0 grid place-items-center bg-black/55 text-sm font-bold"><span className="flex items-center gap-1"><Icon name="upload" className="h-4 w-4" />{t("أضف صورة", "Add photo")}</span></span>}
+                    {sources[i] && (
+                      <span role="button" tabIndex={0} aria-label={t("احذف الصورة", "Remove photo")}
+                        onClick={(e) => { e.stopPropagation(); setSources((s) => s.map((x, k) => (k === i ? null : x))); setNames((n) => n.map((x, k) => (k === i ? "" : x))); }}
+                        className="absolute top-1.5 end-1.5 grid h-8 w-8 place-items-center rounded-full bg-black/70 hover:bg-red-500/80"><Icon name="x" className="h-4 w-4" /></span>
+                    )}
+                  </div>
+                  <div className="mt-1 truncate text-xs font-bold">{slots > 1 ? t(`الجانب ${i + 1}`, `Side ${i + 1}`) : t("الصورة", "Photo")} {names[i] && <span className="text-muted">· {names[i]}</span>}</div>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-5 space-y-4">
+              <label className="block">
+                <span className="mb-1 flex justify-between font-bold"><span>{t("الإضاءة من الخلف", "Lit from behind")}</span><span dir="ltr">{lit}%</span></span>
+                <input type="range" min={0} max={100} value={lit} onChange={(e) => setLit(+e.target.value)} className="w-full accent-violet-500" />
+              </label>
+              <label className="flex min-h-11 cursor-pointer items-center justify-between rounded-xl bg-white/5 px-3">
+                <span className="font-bold">{t("تعزيز التباين", "Boost contrast")}</span>
+                <button role="switch" aria-checked={boost} onClick={() => setBoost((b) => !b)} className={`relative h-7 w-12 rounded-full transition ${boost ? "grad" : "bg-white/20"}`}>
+                  <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${boost ? "start-6" : "start-1"}`} />
+                </button>
+              </label>
+              <div className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2.5">
+                <span className="font-bold">{t("الدقة", "Detail")}</span>
+                <span className="chip grad text-white"><Icon name="lock" className="h-3.5 w-3.5" />{t("ناعمة", "Fine")} · {p(QUALITY)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* price */}
+          <div className="rounded-3xl border border-violet/50 bg-card p-5">
+            <div className="flex items-end justify-between">
+              <div>
+                <div className="text-sm text-muted">{t("السعر شامل الضريبة", "Price, includes VAT")}</div>
+                <div className="text-3xl font-black">{aed(LITHOPHANE_PRICE)}</div>
+              </div>
+              <button id="litho-pay" className="btn btn-primary text-lg" disabled={filled === 0}
+                onClick={() => {
+                  const shapeName = SHAPES.find((s) => s.id === shape)!;
+                  add({ kind: "lithophane", name: { ar: `ليثوفين: ${shapeName.ar}`, en: `Lithophane: ${shapeName.en}` }, price: LITHOPHANE_PRICE,
+                    details: [{ ar: `${shape === "lamp" ? "4 جوانب × 80 مم · " : ""}${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}`, en: `${shape === "lamp" ? "4 sides × 80mm · " : ""}${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}` }] });
+                  go("/checkout", router.push);
+                }}>
+                <Icon name="lock" />{t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`)}
+              </button>
+            </div>
+            {filled === 0 && <p className="mt-2 text-sm text-muted">{t("المعاينة بصور تجريبية. ارفع صورك للمتابعة.", "Preview uses sample photos. Upload yours to continue.")}</p>}
+            {shape === "lamp" && filled > 0 && filled < 4 && <p className="mt-2 text-sm text-amber-200">{t(`رفعت ${filled} من 4. الجوانب الفاضية بتتطبع بنفس أول صورة إذا ما رفعت غيرها.`, `${filled} of 4 uploaded. Empty sides use your first photo unless you add more.`)}</p>}
+          </div>
+        </div>
+      </div>
+
+      {/* mobile pay bar */}
+      <div className="no-print fixed inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 border-t border-line bg-space/95 px-4 py-3 backdrop-blur lg:hidden">
+        <div><div className="text-xs text-muted">{t("شامل الضريبة", "Incl. VAT")}</div><b className="text-xl">{aed(LITHOPHANE_PRICE)}</b></div>
+        <button className="btn btn-primary" disabled={filled === 0} onClick={() => document.getElementById("litho-pay")?.click()}>
+          <Icon name="lock" />{filled === 0 ? t("ارفع صورة", "Add a photo") : t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`)}
+        </button>
+      </div>
+      <div className="h-20 lg:hidden" />
+    </>
+  );
+}
