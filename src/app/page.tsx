@@ -4,12 +4,14 @@ import { useLang } from "@/lib/i18n";
 import { decorIdeas, carIdeas } from "@/lib/data";
 import { useCatalog } from "@/lib/catalog";
 import { ScannerButton } from "@/components/ScannerButton";
+import { MoonLamp } from "@/components/MoonLamp";
+import { CategoryIcon } from "@/components/CategoryIcon";
 import { ServicesMenu } from "@/components/ServicesMenu";
 import { ProductCard } from "@/components/ProductCard";
 import { WhatsAppBanner } from "@/components/WhatsAppBanner";
 import { Section } from "@/components/Section";
 import { Icon } from "@/components/Icon";
-import { ProductArt, SpoolArt, PrinterArt } from "@/components/Art";
+import { ProductArt } from "@/components/Art";
 
 export default function Home() {
   const { t, p } = useLang();
@@ -17,11 +19,9 @@ export default function Home() {
   const featured = products.filter((x) => x.visible && x.featured);
 
   const categories = [
-    { href: "/filaments", label: t("فلامنت", "Filaments"), art: <SpoolArt hex="#6d5cf6" className="h-20 w-20" /> },
-    { href: "/printers", label: t("طابعات 3D", "3D Printers"), art: <PrinterArt id="p1s" className="h-20 w-24" /> },
-    { href: "/scan", label: t("مسح 3D", "3D Scanning"), art: <span className="grid h-20 w-20 place-items-center rounded-2xl grad"><Icon name="scan" className="h-10 w-10 text-white" /></span> },
-    { href: "/custom", label: t("تصميم 3D", "3D Design"), art: <span className="grid h-20 w-20 place-items-center rounded-2xl bg-fuchsia/80"><Icon name="pen" className="h-10 w-10 text-white" /></span> },
-    { href: "/services#laser", label: t("قص ليزر", "Laser Cutting"), art: <span className="grid h-20 w-20 place-items-center rounded-2xl bg-orange-500/85"><Icon name="laser" className="h-10 w-10 text-white" /></span> },
+    { href: "/products?cat=Decor", icon: "art" as const, label: t("قطع فنية", "Art Pieces"), sub: t("منحوتات وتحف فنية للتجميع", "Sculptures and art collectibles") },
+    { href: "/scan", icon: "scan" as const, label: t("مسح 3D", "3D Scanning"), sub: t("مسح ثلاثي الأبعاد بدقة عالية", "High precision 3D scanning") },
+    { href: "/custom", icon: "custom" as const, label: t("طلب خاص", "Custom Order"), sub: t("مجسمات وطباعة حسب طلبك", "Tailored 3D models and prints") },
   ];
 
   return (
@@ -42,7 +42,14 @@ export default function Home() {
           </h1>
           <p className="mt-3 text-lg text-muted sm:text-xl">{t("ما بتشتري من عندنا - بتخترع عندنا", "You don't just buy from us - you invent with us")}</p>
 
-          <div className="mt-10"><ScannerButton /></div>
+          {/* scanner on the left, moon lamp on the right (same sides in Arabic and English) */}
+          <div dir="ltr" className="mt-8 grid w-full max-w-4xl grid-cols-2 items-center gap-3 sm:gap-8">
+            <div className="flex justify-center"><ScannerButton size="hero" /></div>
+            <Link href="/products?cat=Lamp" className="group flex flex-col items-center gap-2" aria-label={t("مصباح القمر", "Moon lamp")}>
+              <MoonLamp className="moonglow h-44 w-44 transition group-hover:scale-105 sm:h-72 sm:w-72 lg:h-80 lg:w-80" />
+              <span className="text-sm font-bold text-muted sm:text-base">{t("مصباح القمر المطبوع", "3D printed moon lamp")}</span>
+            </Link>
+          </div>
 
           <p className="mt-6 max-w-xl text-muted">{t("لف حول أي غرض بكاميرا تلفونك، وشوف المجسم يتكوّن قدامك، ونحنا بنطبعه بجودة 0.12 مم.", "Walk around any object with your phone camera, watch the 3D model build live, and we print it at 0.12mm quality.")}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
@@ -52,20 +59,23 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ---------- SERVICES MENU ---------- */}
-      <Section id="services" title={t("خدماتنا", "Our Services")} sub={t("اختار الخدمة وشوف التفاصيل والأسعار", "Pick a service to see details and prices")}>
-        <ServicesMenu />
-      </Section>
-
       {/* ---------- SHOP BY CATEGORY ---------- */}
       <Section title={t("تسوّق حسب الفئة", "Shop by Category")}>
-        <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 no-scrollbar sm:grid sm:grid-cols-5 sm:overflow-visible">
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-5">
           {categories.map((c) => (
-            <Link key={c.href} href={c.href} className="flex min-w-[42%] snap-start flex-col items-center gap-3 rounded-3xl border border-line bg-card p-5 text-center font-extrabold transition hover:-translate-y-1 hover:border-violet/60 sm:min-w-0">
-              {c.art}{c.label}
+            <Link key={c.href} href={c.href} className="group relative flex flex-col items-center gap-2 overflow-hidden rounded-2xl bg-gradient-to-b from-[#fb923c] to-[#ea580c] px-2 py-4 text-center text-white shadow-[0_10px_30px_-10px_#ea580c] transition hover:-translate-y-1 sm:gap-3 sm:rounded-3xl sm:p-7">
+              <span className="pointer-events-none absolute -top-10 end-[-2.5rem] h-28 w-28 rounded-full bg-white/10" />
+              <CategoryIcon name={c.icon} className="h-12 w-12 transition group-hover:scale-110 sm:h-20 sm:w-20" />
+              <span className="text-sm font-black leading-tight sm:text-xl">{c.label}</span>
+              <span className="text-[11px] font-semibold leading-snug text-white/85 sm:text-sm">{c.sub}</span>
             </Link>
           ))}
         </div>
+      </Section>
+
+      {/* ---------- SERVICES MENU ---------- */}
+      <Section id="services" title={t("خدماتنا", "Our Services")} sub={t("اختار الخدمة وشوف التفاصيل والأسعار", "Pick a service to see details and prices")}>
+        <ServicesMenu />
       </Section>
 
       {/* ---------- FEATURED ---------- */}

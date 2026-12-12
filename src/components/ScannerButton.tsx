@@ -3,9 +3,9 @@ import Link from "next/link";
 import { useLang } from "@/lib/i18n";
 
 /** The big glowing scanner icon. Tap -> opens the in-app phone scanner. */
-export function ScannerButton({ size = "lg" }: { size?: "lg" | "md" }) {
+export function ScannerButton({ size = "lg" }: { size?: "lg" | "md" | "hero" }) {
   const { t } = useLang();
-  const box = size === "lg" ? "h-56 w-56 sm:h-64 sm:w-64" : "h-36 w-36";
+  const box = size === "lg" ? "h-56 w-56 sm:h-64 sm:w-64" : size === "hero" ? "h-36 w-36 sm:h-56 sm:w-56 lg:h-64 lg:w-64" : "h-36 w-36";
   return (
     <Link href="/scan" className="group flex flex-col items-center gap-4 text-center" aria-label={t("امسح من تلفونك", "Scan From Your Phone")}>
       <span className={`relative grid ${box} place-items-center rounded-[2.5rem] grad glow transition group-hover:scale-105`}>
@@ -21,9 +21,9 @@ export function ScannerButton({ size = "lg" }: { size?: "lg" | "md" }) {
         </svg>
         <span className="pointer-events-none absolute inset-x-6 top-1/2 h-1 rounded bg-cyan shadow-[0_0_18px_4px_#22d3ee] scanline" />
       </span>
-      <span className="text-xl font-black sm:text-2xl">
+      <span className={size === "hero" ? "text-base font-black sm:text-2xl" : "text-xl font-black sm:text-2xl"}>
         {t("امسح من تلفونك", "Scan From Your Phone")}
-        <span className="block text-base font-semibold text-muted">{t("Scan From Your Phone", "امسح من تلفونك")}</span>
+        <span className={size === "hero" ? "block text-xs font-semibold text-muted sm:text-base" : "block text-base font-semibold text-muted"}>{t("Scan From Your Phone", "امسح من تلفونك")}</span>
       </span>
     </Link>
   );

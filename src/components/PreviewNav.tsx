@@ -5,9 +5,10 @@ import { useEffect } from "react";
  *  relative page loads (./page.html) so the export works from any sub-path. */
 export const isPreview = process.env.NEXT_PUBLIC_PREVIEW === "1";
 export const previewHref = (href: string) => {
-  const [path, hash] = href.split("#");
+  const [rest, hash] = href.split("#");
+  const [path, query] = rest.split("?");
   const file = path === "/" || path === "" ? "index" : path.replace(/^\/|\/$/g, "");
-  return `./${file}.html${hash ? `#${hash}` : ""}`;
+  return `./${file}.html${query ? `?${query}` : ""}${hash ? `#${hash}` : ""}`;
 };
 export function go(href: string, push: (h: string) => void) {
   if (isPreview) location.href = previewHref(href); else push(href);

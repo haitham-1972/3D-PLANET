@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLang } from "@/lib/i18n";
 import { useCatalog, CATEGORIES, CATEGORY_AR } from "@/lib/catalog";
 import { PageHero, Section } from "@/components/Section";
@@ -12,6 +12,11 @@ export default function ProductsPage() {
   const visible = products.filter((p) => p.visible);
   const cats = CATEGORIES.filter((c) => visible.some((p) => p.category === c));
   const [cat, setCat] = useState<string>("all");
+  // ?cat=Decor opens the page on that category (used by the home-page cards)
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("cat");
+    if (q && (CATEGORIES as readonly string[]).includes(q)) setCat(q);
+  }, []);
   const list = cat === "all" ? visible : visible.filter((p) => p.category === cat);
   return (
     <>
