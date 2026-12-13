@@ -5,7 +5,8 @@ import { useLang } from "@/lib/i18n";
 import { PIPELINE_STEPS, runPipeline, fixHoles, stlBlob, download, type PipelineResult } from "@/lib/scan";
 import { useCatalog } from "@/lib/catalog";
 import { useCart } from "@/lib/cart";
-import { isScanPipelineOn, isImageTo3DOn } from "@/lib/config";
+import { isScanPipelineOn } from "@/lib/config";
+import { isPreview } from "@/components/PreviewNav";
 import { photosTo3D, type AIStatus } from "@/lib/scan3d";
 import { PageHero } from "@/components/Section";
 import { Icon } from "@/components/Icon";
@@ -35,6 +36,7 @@ export default function ScanPage() {
   const [result, setResult] = useState<PipelineResult | null>(null);
   const [model, setModel] = useState<Model3D | null>(null);
   const [err, setErr] = useState("");
+  const ai = useAIReady();
 
   async function onFiles(files: File[]) {
     setErr("");
@@ -50,9 +52,7 @@ export default function ScanPage() {
       return;
     }
     setFrames(files);
-    if (isImageTo3DOn()) { setStage("ai"); return; }
-    const hasVideo = files.some((f) => /^video\//.test(f.type) || /\.(mp4|mov|webm)$/i.test(f.name));
-    setStage(hasVideo || files.length >= MIN_PHOTOS ? "processing" : "few");
+    setStage("few"); // show the photos with a clear "turn into 3D" button
   }
 
   return (
@@ -64,9 +64,9 @@ export default function ScanPage() {
       <div className="mx-auto max-w-7xl px-4 py-8">
         {err && <p className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 font-bold text-amber-200">{err}</p>}
         {stage === "intro" && <Intro onStart={() => { askMotionPermission(); setStage("capture"); }} onFiles={onFiles} />}
-        {stage === "few" && <TooFew files={frames as File[]} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("intro")} onFiles={onFiles} />}
+        {stage === "few" && <PhotosReady files={frames as File[]} ai={ai} onConvert={() => setStage("ai")} onDemo={() => setStage("processing")} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("intro")} onFiles={onFiles} />}
         {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setStage("intro"); }} />}
-        {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage(isImageTo3DOn() ? "ai" : "processing"); }} />}
+        {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage(ai === "ready" ? "ai" : "processing"); }} />}
         {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel(m); setStage("model"); }} onFail={(e) => { setErr(e); setStage("intro"); }} />}
         {stage === "processing" && (model === null && frames.length ? <Processing frames={frames} onDone={(r) => { setResult(r); setStage("result"); }} /> : <div className="grid place-items-center rounded-3xl border border-line bg-card p-10 font-black"><span className="h-8 w-8 animate-spin rounded-full border-4 border-cyan border-t-transparent" /><span className="mt-3">{t("جاري معالجة الملف…", "Processing your file…")}</span></div>)}
         {stage === "result" && result && <Result result={result} onRescan={() => { setResult(null); setFrames([]); setStage("capture"); }} />}
@@ -425,7 +425,18 @@ function Result({ result, onRescan }: { result: PipelineResult; onRescan: () => 
   );
 }
 
-function TooFew({ files, onCamera, onBack, onFiles }: { files: File[]; onCamera: () => void; onBack: () => void; onFiles: (f: File[]) => void }) {
+/** Is photo -> 3D available? Asks the server (FAL_KEY set?) so no extra public flag is needed. */
+function useAIReady() {
+  const [st, setSt] = useState<"checking" | "ready" | "off">(isPreview ? "off" : "checking");
+  useEffect(() => {
+    if (isPreview) return;
+    fetch("/api/scan3d?ping=1").then((r) => r.json()).then((j) => setSt(j.ready ? "ready" : "off")).catch(() => setSt("off"));
+  }, []);
+  return st;
+}
+
+function PhotosReady({ files, ai, onConvert, onDemo, onCamera, onBack, onFiles }:
+  { files: File[]; ai: "checking" | "ready" | "off"; onConvert: () => void; onDemo: () => void; onCamera: () => void; onBack: () => void; onFiles: (f: File[]) => void }) {
   const { t } = useLang();
   const [urls, setUrls] = useState<string[]>([]);
   useEffect(() => {
@@ -433,30 +444,38 @@ function TooFew({ files, onCamera, onBack, onFiles }: { files: File[]; onCamera:
     setUrls(u); // eslint-disable-line react-hooks/set-state-in-effect
     return () => u.forEach((x) => URL.revokeObjectURL(x));
   }, [files]);
-  const one = files.length === 1;
+  const hasVideo = files.some((f) => /^video\//.test(f.type));
+  const enough = hasVideo || files.length >= MIN_PHOTOS;
   return (
     <div className="mx-auto max-w-3xl rounded-3xl border border-line bg-card p-6 sm:p-8">
-      <div className="flex gap-3">
-        <Icon name="warn" className="h-8 w-8 shrink-0 text-amber-300" />
-        <div>
-          <h2 className="text-xl font-black">{one ? t("صورة وحدة ما بتكفي للمسح", "One photo is not enough to scan") : t(`${files.length} صور ما بيكفوا للمسح`, `${files.length} photos are not enough to scan`)}</h2>
-          <p className="mt-1 text-muted">{t(`المسح 3D بيحتاج ${MIN_PHOTOS} صورة على الأقل للغرض نفسه من كل الجهات (أو فيديو تلف فيه حوله)، لأن الكمبيوتر بيقارن الصور ليعرف العمق.`, `3D scanning needs at least ${MIN_PHOTOS} photos of the same object from every side (or a video walking around it), because depth is worked out by comparing the photos.`)}</p>
-        </div>
-      </div>
-      <div className="mt-5 flex gap-2 overflow-x-auto no-scrollbar">
+      <h2 className="text-xl font-black">{files.length === 1 ? t("صورتك وصلت", "Your photo is here") : t(`${files.length} ملفات وصلت`, `${files.length} files received`)}</h2>
+      <div className="mt-4 flex gap-2 overflow-x-auto no-scrollbar">
         {urls.map((u, i) => files[i] && /^image\//.test(files[i].type)
-          ? <img key={u} src={u} alt="" className="h-24 w-24 shrink-0 rounded-xl object-cover" /> // eslint-disable-line @next/next/no-img-element
-          : <span key={u} className="grid h-24 w-24 shrink-0 place-items-center rounded-xl bg-white/5 text-xs text-muted">{files[i]?.name}</span>)}
+          ? <img key={u} src={u} alt="" className="h-28 w-28 shrink-0 rounded-xl object-cover" /> // eslint-disable-line @next/next/no-img-element
+          : <span key={u} className="grid h-28 w-28 shrink-0 place-items-center rounded-xl bg-white/5 p-2 text-center text-xs text-muted">{files[i]?.name}</span>)}
       </div>
-      <div className="mt-6 grid gap-3 sm:grid-cols-2">
-        <button onClick={onCamera} className="btn btn-primary"><Icon name="camera" />{t("افتح الكاميرا وامسح 360°", "Open camera, scan 360°")}</button>
-        <label className="btn btn-ghost cursor-pointer"><Icon name="image" />{t("ارفع صور أكثر / فيديو", "Upload more photos / video")}
+
+      <button onClick={onConvert} disabled={ai !== "ready"} className="btn btn-primary mt-6 w-full text-lg disabled:opacity-50">
+        <Icon name="sparkle" />{ai === "checking" ? t("لحظة…", "One moment…") : t("حوّل لمجسم 3D", "Turn into a 3D model")}
+      </button>
+      {ai === "ready" && <p className="mt-2 text-center text-sm text-muted">{t("بالذكاء الاصطناعي · بياخد 1 إلى 3 دقايق · المعاينة مجانية", "With AI · takes 1 to 3 minutes · free preview")}</p>}
+      {ai === "off" && (
+        <div className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-100">
+          {t("التحويل بالذكاء الاصطناعي مش مفعّل على هذا الموقع بعد.", "AI conversion is not switched on for this site yet.")}
+          {enough && <button onClick={onDemo} className="ms-2 font-bold underline">{t("شوف معاينة تجريبية", "See a demo preview")}</button>}
+        </div>
+      )}
+
+      <div className="mt-5 grid gap-2 sm:grid-cols-2">
+        <button onClick={onCamera} className="btn btn-ghost"><Icon name="camera" />{t("امسح بالكاميرا 360°", "Scan 360° with the camera")}</button>
+        <label className="btn btn-ghost cursor-pointer"><Icon name="image" />{t("أضف صور / فيديو", "Add photos / video")}
           <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles([...files, ...Array.from(e.target.files)]); e.target.value = ""; }} />
         </label>
-        <a className="btn btn-ghost" target="_blank" rel="noreferrer" href={whatsappLink(t("مرحبا، عندي صورة وبدي تصمموا منها مجسم 3D", "Hi, I have a photo and want you to design a 3D model from it"))}><Icon name="whatsapp" />{t("نصمملك المجسم من الصورة", "We design the model from your photo")}</a>
-        <Link href="/ai-image-to-3d" className="btn btn-ghost"><Icon name="sparkle" />{t("حوّل الصورة لمصباح ليثوفين", "Turn the photo into a lithophane lamp")}</Link>
+        <Link href="/ai-image-to-3d" className="btn btn-ghost"><Icon name="image" />{t("مصباح ليثوفين من الصورة", "Lithophane lamp from the photo")}</Link>
+        <a className="btn btn-ghost" target="_blank" rel="noreferrer" href={whatsappLink(t("مرحبا، عندي صورة وبدي تصمموا منها مجسم 3D", "Hi, I have a photo and want you to design a 3D model from it"))}><Icon name="whatsapp" />{t("نصمملك المجسم يدوياً", "We design it by hand")}</a>
       </div>
-      <button onClick={onBack} className="mt-4 text-sm text-muted underline">{t("رجوع", "Back")}</button>
+      <p className="mt-4 text-xs text-muted">{t("لأحسن نتيجة: الغرض بنص الصورة، خلفية بسيطة، إضاءة جيدة. إذا رفعت صور من كل الجهات منستعمل صورة من قدام وصورة من ورا.", "Best results: object centred, plain background, good light. With photos from all sides we use a front and a back view.")}</p>
+      <button onClick={onBack} className="mt-3 text-sm text-muted underline">{t("رجوع", "Back")}</button>
     </div>
   );
 }

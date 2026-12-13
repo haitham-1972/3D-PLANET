@@ -86,3 +86,7 @@ body::before {
   body::before, header, footer, .no-print { display: none !important; }
   body { background: #fff; color: #000; }
 }
+
+/* 3D preview fallback when WebGL is not available */
+[data-nogl] { display: grid; place-items: center; }
+[data-nogl]::after { content: "المعاينة 3D غير مدعومة على هذا المتصفح · 3D preview is not supported on this browser"; color: var(--color-muted); font-size: .85rem; padding: 1rem; text-align: center; max-width: 22rem; }

@@ -12,7 +12,10 @@ export function ModelViewer({ geometry, color = "#8b5cf6", className = "", wiref
   useEffect(() => {
     const el = host.current;
     if (!el || !geometry) return;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    let renderer: THREE.WebGLRenderer;
+    // some browsers / phones have WebGL switched off: show a note instead of crashing the page
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch { el.dataset.nogl = "1"; return; }
+    delete el.dataset.nogl;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();

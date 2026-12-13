@@ -11,7 +11,10 @@ export function ScanLivePreview({ bins, className = "" }: { bins: boolean[]; cla
 
   useEffect(() => {
     const el = host.current!;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    let renderer: THREE.WebGLRenderer;
+    // some browsers / phones have WebGL switched off: show a note instead of crashing the page
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch { el.dataset.nogl = "1"; return; }
+    delete el.dataset.nogl;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();

@@ -35,6 +35,7 @@ export default function AiImageTo3D() {
   const [faces, setFaces] = useState<HTMLCanvasElement[]>([]);
   const [version, setVersion] = useState(0);
   const [drag, setDrag] = useState(false);
+  const [upErr, setUpErr] = useState("");
   const thumbs = useRef<(HTMLCanvasElement | null)[]>([]);
   const replaceSlot = useRef<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -67,14 +68,18 @@ export default function AiImageTo3D() {
   const filled = sources.slice(0, slots).filter(Boolean).length;
 
   async function addFiles(files: FileList | File[]) {
-    const list = Array.from(files).filter((f) => /image\/(jpeg|png)/.test(f.type));
-    if (!list.length) return;
-    const next = [...sources]; const nn = [...names];
+    setUpErr("");
+    // any photo type: JPG, PNG, WebP, iPhone HEIC (where the browser can open it), files with no type
+    const list = Array.from(files).filter((f) => !f.type || f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name));
+    if (!list.length) { setUpErr(t("هذا مش ملف صورة. اختار صورة JPG أو PNG.", "That is not an image. Choose a JPG or PNG photo.")); return; }
+    const next = [...sources]; const nn = [...names]; let failed = 0;
     for (const f of list) {
       let slot = replaceSlot.current ?? next.findIndex((s, i) => !s && i < slots);
       if (slot === -1 || slot == null) slot = 0;
-      next[slot] = await loadImage(f); nn[slot] = f.name; replaceSlot.current = null;
+      try { next[slot] = await loadImage(f); nn[slot] = f.name; } catch { failed++; }
+      replaceSlot.current = null;
     }
+    if (failed) setUpErr(t("ما قدرنا نفتح الصورة. إذا كانت من آيفون (HEIC)، صوّرها كـ JPG أو ابعتها لنفسك على واتساب وارفعها من هناك.", "We couldn't open that photo. If it's an iPhone HEIC photo, save it as JPG (or send it to yourself on WhatsApp) and upload that."));
     setSources(next); setNames(nn);
   }
 
@@ -124,15 +129,16 @@ export default function AiImageTo3D() {
         {/* controls */}
         <div className="space-y-6">
           {/* upload */}
-          <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+          <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
-            onClick={() => { replaceSlot.current = null; fileInput.current?.click(); }}
-            className={`cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
+            onClick={() => { replaceSlot.current = null; }}
+            className={`block cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
             <Icon name="image" className="mx-auto h-10 w-10 text-violet" />
             <p className="mt-2 text-lg font-black">{t("اسحب وأفلت الصور هنا", "Drag & Drop photos here")}</p>
-            <p className="text-sm text-muted">JPG, PNG · {t("أو اضغط للاختيار", "or tap to choose")}</p>
-            <input ref={fileInput} type="file" accept="image/jpeg,image/png" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
-          </div>
+            <p className="text-sm text-muted">JPG, PNG, WebP · {t("أو اضغط للاختيار", "or tap to choose")}</p>
+            <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          </label>
+          {upErr && <p className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
 
           {/* shape */}
           <div>

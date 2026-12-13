@@ -1,6 +1,6 @@
 // Photo -> 3D model, server side, through fal.ai (Hunyuan3D v3.1 Pro).
-// The key stays on the server: set FAL_KEY in Vercel, plus
-// NEXT_PUBLIC_IMAGE_TO_3D=1 so the scan page uses it.
+// The key stays on the server: set FAL_KEY in Vercel (Production) and redeploy.
+// GET ?ping=1 tells the scan page whether the key is there.
 //   POST  multipart: front (required), back (optional)  -> { id }
 //   GET   ?id=...                                        -> { status, position?, url? }
 // Price (Dec 2026): $0.375 per model, +$0.15 when a back photo is added.
@@ -49,8 +49,10 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  const q = new URL(req.url).searchParams;
+  if (q.has("ping")) return Response.json({ ready: !!process.env.FAL_KEY });
   if (!ready()) return Response.json({ error: "not_configured" }, { status: 501 });
-  const id = new URL(req.url).searchParams.get("id");
+  const id = q.get("id");
   if (!id || !/^[\w-]{8,80}$/.test(id)) return Response.json({ error: "bad_id" }, { status: 400 });
   const st = await fal.queue.status(MODEL, { requestId: id });
   if (st.status !== "COMPLETED") {
