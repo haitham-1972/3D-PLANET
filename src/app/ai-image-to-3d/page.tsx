@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { takeLithophanePhoto } from "@/lib/scan3d";
 import { useRouter } from "next/navigation";
 import { go } from "@/components/PreviewNav";
@@ -38,6 +38,8 @@ export default function AiImageTo3D() {
   const [view, setView] = useState<"lit" | "model">("lit");
   const [side, setSide] = useState(0);
   const [panel, setPanel] = useState<THREE.BufferGeometry | null>(null);
+  const samples = useMemo(() => (faces.length ? [0, 1, 2, 3].map((i) => sampleImage(i)) : []), [faces.length]);
+  const previewSrcs = useMemo(() => (sources.some(Boolean) ? sources : samples), [sources, samples]);
 
   // faces keep one fixed size: WebGL textures can't change size after the first upload (that made the lamp sides black)
   useEffect(() => { setFaces([0, 1, 2, 3].map(() => { const c = document.createElement("canvas"); c.width = c.height = LITHO_TEX; return c; })); }, []);
@@ -66,11 +68,11 @@ export default function AiImageTo3D() {
   useEffect(() => {
     if (view !== "model") return;
     let alive = true;
-    const srcs = sources.some(Boolean) ? sources : faces.length ? [0, 1, 2, 3].map((i) => sampleImage(i)) : [];
+    const srcs = previewSrcs;
     setPanel(null); // eslint-disable-line react-hooks/set-state-in-effect
     lithoShapeGeometry(shape, srcs, boost, side).then((g) => { if (alive) setPanel(g); });
     return () => { alive = false; };
-  }, [view, side, sources, boost, faces, shape]);
+  }, [view, side, previewSrcs, boost, shape]);
 
   const slots = shape === "lamp" ? 4 : 1;
   const filled = sources.slice(0, slots).filter(Boolean).length;
@@ -121,7 +123,7 @@ export default function AiImageTo3D() {
               )}
             </div>
             {view === "lit"
-              ? faces.length > 0 && <LithoPreview3D shape={shape} faces={faces} version={version} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
+              ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} boost={boost} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
               : <ModelViewer geometry={panel} color="#f1ece0" className="h-[340px] sm:h-[460px]" />}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm">
               {view === "lit"

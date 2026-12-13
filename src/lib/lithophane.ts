@@ -137,7 +137,7 @@ export type LithoKind = "lamp" | "shadow" | "sphere" | "cylinder" | "heart" | "c
 /** Size shown to the customer for each shape (mm). */
 export const LITHO_SIZE: Record<LithoKind, { ar: string; en: string }> = {
   lamp: { ar: "4 جوانب × 80 مم", en: "4 sides × 80 mm" },
-  cube: { ar: "مكعب 88 مم، 5 وجوه", en: "88 mm cube, 5 faces" },
+  cube: { ar: "مكعب 80 مم، 5 وجوه", en: "80 mm cube, 5 faces" },
   panel: { ar: "لوحة 80 × 80 مم", en: "80 × 80 mm panel" },
   shadow: { ar: "لوحة 100 × 100 مم", en: "100 × 100 mm panel" },
   heart: { ar: "قلب 90 مم", en: "90 mm heart" },
@@ -182,10 +182,10 @@ function sheet(Nu: number, Nv: number, wrap: boolean, base: (i: number, j: numbe
   const cols = wrap ? Nu : Nu + 1, rows = Nv + 1;
   const vid = (i: number, j: number) => (wrap ? ((i % Nu) + Nu) % Nu : i) + j * cols;
   const nv = cols * rows;
-  const pos = new Float32Array(nv * 2 * 3);
+  const pos = new Float32Array(nv * 2 * 3), th = new Float32Array(nv * 2);
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const { p, n } = base(i, j); const k = vid(i, j), h = t(i, j);
-    pos.set(p, k * 3);
+    pos.set(p, k * 3); th[k] = th[nv + k] = h;
     pos.set([p[0] + n[0] * h, p[1] + n[1] * h, p[2] + n[2] * h], (nv + k) * 3);
   }
   const idx: number[] = [];
@@ -201,7 +201,7 @@ function sheet(Nu: number, Nv: number, wrap: boolean, base: (i: number, j: numbe
     if (!isUsed(i, j + 1)) wall(i + 1, j + 1, i, j + 1);
     if (!isUsed(i - 1, j)) wall(i, j + 1, i, j);
   }
-  return { pos, idx };
+  return { pos, idx, th };
 }
 
 function outline(kind: "heart" | "star"): [number, number][] {
@@ -245,11 +245,10 @@ function flatLitho(src: CanvasImageSource | null, boost: boolean, size: number, 
       D[k] = Math.min(D[k], at(i + s, j) + 1, at(i, j + s) + 1, at(i + s, j + s) + Math.SQRT2, at(i - s, j + s) + Math.SQRT2);
     }
   }
-  const { pos, idx } = sheet(G, G, false,
+  return sheet(G, G, false,
     (i, j) => ({ p: [i * step - size / 2, j * step - size / 2, 0], n: [0, 0, 1] }),
     (i, j) => (D[j * (G + 1) + i] <= rimCells ? RIM_H : thick(img(flipU ? 1 - i / G : i / G, j / G))),
     (i, j) => !!(ins[j * (G + 1) + i] && ins[j * (G + 1) + i + 1] && ins[(j + 1) * (G + 1) + i] && ins[(j + 1) * (G + 1) + i + 1]));
-  return { pos, idx };
 }
 
 /** Cylinder Ø80 × 100: photo on the front half, top and bottom rims, open inside for the light. */
@@ -287,27 +286,29 @@ function sphereLitho(src: CanvasImageSource | null, boost: boolean) {
 /**
  * Printable lithophane for a shape (Z-up, mm, closed solids, ready for STL).
  * `srcs` = one photo per side for the lamp; other shapes use the first.
+ * Lamp: `side` 0..3 gives that printable panel, -1 the assembled lamp (preview).
+ * Every vertex carries `thick` (mm) so the preview can shine light through it.
  */
 export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSource | null)[], boost: boolean, side = 0): Promise<import("three").BufferGeometry> {
   const THREE = await import("three");
-  const make = ({ pos, idx }: { pos: Float32Array; idx: number[] }) => {
+  const make = ({ pos, idx, th }: { pos: Float32Array; idx: number[]; th: Float32Array }) => {
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setIndex(idx);
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("thick", new THREE.BufferAttribute(th, 1)); g.setIndex(idx);
     return g;
   };
   const first = srcs.find(Boolean) ?? null;
   let g: import("three").BufferGeometry;
   if (kind === "cylinder") g = make(cylinderLitho(first, boost));
   else if (kind === "sphere") g = make(sphereLitho(first, boost));
-  else if (kind === "cube") {
+  else if (kind === "cube" || (kind === "lamp" && side < 0)) {
+    // box of flat panels: relief outside, panels overlap in their rims at the corners
     const { mergeGeometries } = await import("three/examples/jsm/utils/BufferGeometryUtils.js");
-    const S = LITHO.side + 2 * (LITHO.thickest + 1), parts: import("three").BufferGeometry[] = []; // 88 mm faces that overlap at the edges
-    for (let i = 0; i < 4; i++) { // relief on the outside so the photo shows on every face
-      const p = make(flatLitho(first, boost, S, undefined, false, 120)).toNonIndexed();
-      p.rotateX(Math.PI / 2); p.translate(0, -S / 2, 0); p.rotateZ((i * Math.PI) / 2); parts.push(p);
+    const S = LITHO.side, inset = S / 2 - LITHO.rim, parts: import("three").BufferGeometry[] = [];
+    for (let i = 0; i < 4; i++) {
+      const p = make(flatLitho(kind === "lamp" ? (srcs[i] ?? first) : first, boost, S, undefined, false, 120)).toNonIndexed();
+      p.rotateX(Math.PI / 2); p.translate(0, -inset, 0); p.rotateZ((i * Math.PI) / 2); parts.push(p);
     }
-    const top = make(flatLitho(first, boost, S, undefined, false, 120)).toNonIndexed();
-    top.translate(0, 0, S / 2); parts.push(top);
+    if (kind === "cube") { const top = make(flatLitho(first, boost, S, undefined, false, 120)).toNonIndexed(); top.translate(0, 0, inset); parts.push(top); }
     g = mergeGeometries(parts)!; g.translate(0, 0, S / 2);
   } else {
     const size = kind === "shadow" ? 100 : kind === "heart" || kind === "star" ? 90 : LITHO.side;
