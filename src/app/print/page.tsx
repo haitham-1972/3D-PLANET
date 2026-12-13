@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { photosTo3D, useAIReady, sendToLithophane, type AIStatus } from "@/lib/scan3d";
 import { go } from "@/components/PreviewNav";
@@ -34,9 +34,12 @@ export default function PrintPage() {
   const [added, setAdded] = useState(false);
 
   const [step, setStep] = useState(-1);
+  const [uploadId, setUploadId] = useState(0);
+  const current = useRef(0);
 
   async function onFile(f?: File) {
     if (!f) return;
+    const id = ++current.current; setUploadId(id);
     setErr(""); setBusy(true); setAdded(false); setModel(null); setStep(0);
     if (f.size > MAX_UPLOAD_MB * 1048576) {
       setErr(t(`الملف أكبر من ${MAX_UPLOAD_MB} ميغا. ابعته على واتساب أو رابط تحميل.`, `File is over ${MAX_UPLOAD_MB} MB. Send it on WhatsApp or as a download link.`));
@@ -44,6 +47,7 @@ export default function PrintPage() {
     }
     try {
       const r = await processUpload(f, setStep);
+      if (id !== current.current) return; // a newer file was chosen meanwhile
       if (r.kind === "mesh") setModel({ geo: toGeometry(r.mesh), name: f.name, stl: r.stl, report: r.report });
       else setModel({ manual: r.kind, name: f.name, file: f });
     } catch (e) {
@@ -87,7 +91,9 @@ export default function PrintPage() {
           <>
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-xl font-black">{t("السعر الفوري", "Instant price")}</h2>
-              <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setModel(null)}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
+              <label className="btn btn-ghost !min-h-10 cursor-pointer text-sm"><Icon name="upload" className="h-4 w-4" />{t("ارفع صورة أو ملف تاني", "Upload another photo or file")}
+                <input type="file" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+              </label>
             </div>
             <MeshReportCard report={model.report} onDownload={() => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
             <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} />
@@ -96,7 +102,7 @@ export default function PrintPage() {
         )}
         {err && <p className="mt-3 font-bold text-amber-300">{err}</p>}
         {model && "manual" in model && model.manual === "photo" && model.file && (
-          <PhotoTo3D file={model.file} onModel={(m) => setModel(m)} />
+          <PhotoTo3D key={`${model.file.name}-${model.file.size}-${model.file.lastModified}-${uploadId}`} file={model.file} onModel={(m) => { if (uploadId === current.current) setModel(m); }} />
         )}
         {model && "manual" in model && model.manual === "step" && (
           <div className="mt-4 rounded-3xl border border-line bg-card p-5">
