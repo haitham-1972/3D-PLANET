@@ -28,7 +28,7 @@ export function ModelViewer({ geometry, color = "#8b5cf6", className = "", wiref
     g.translate(-c.x, -c.y, -c.z);
     const s = new THREE.Vector3(); box.getSize(s);
     const r = Math.max(s.x, s.y, s.z) || 1;
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05, wireframe });
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05, wireframe, flatShading: true });
     matRef.current = mat;
     const mesh = new THREE.Mesh(g, mat);
     mesh.rotation.x = -Math.PI / 2; // printer Z-up -> three Y-up

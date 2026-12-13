@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { countOpenEdges, weldSoup } from "./meshtools";
 
 /**
  * Bambu-Studio-style estimate for the fixed HIGH quality profile (0.12 mm).
@@ -31,35 +31,22 @@ export type MeshStats = {
 };
 
 export function meshStats(geo: THREE.BufferGeometry): MeshStats {
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  const pos = g.getAttribute("position");
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  const ab = new THREE.Vector3(), ac = new THREE.Vector3();
+  // works on indexed meshes directly; triangle soups are welded first
+  const m = geo.index
+    ? { verts: geo.getAttribute("position").array as Float32Array, idx: geo.index.array as Uint32Array }
+    : weldSoup(geo.getAttribute("position").array as Float32Array);
+  const V = m.verts, I = m.idx;
   let vol = 0, area = 0;
-  for (let i = 0; i < pos.count; i += 3) {
-    a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); c.fromBufferAttribute(pos, i + 2);
-    vol += a.dot(b.clone().cross(c)) / 6;
-    ab.subVectors(b, a); ac.subVectors(c, a);
-    area += ab.cross(ac).length() / 2;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
+    const ax = V[a], ay = V[a + 1], az = V[a + 2], bx = V[b], by = V[b + 1], bz = V[b + 2], cx = V[c], cy = V[c + 1], cz = V[c + 2];
+    vol += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+    const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+    area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
   }
-  g.computeBoundingBox();
-  const size = new THREE.Vector3(); g.boundingBox!.getSize(size);
-
-  // open-edge check on welded mesh
-  const welded = mergeVertices(new THREE.BufferGeometry().setAttribute("position", pos.clone()), 1e-4);
-  const idx = welded.index!;
-  const edges = new Map<string, number>();
-  for (let i = 0; i < idx.count; i += 3) {
-    const t = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)];
-    if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) continue; // degenerate
-    for (let k = 0; k < 3; k++) {
-      const u = t[k], v = t[(k + 1) % 3];
-      const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-      edges.set(key, (edges.get(key) || 0) + 1);
-    }
-  }
-  let open = 0; edges.forEach((n) => { if (n !== 2) open++; });
-  return { volume: Math.abs(vol), area, size, triangles: pos.count / 3, openEdges: open };
+  const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(V, 3));
+  const size = new THREE.Vector3(); box.getSize(size);
+  return { volume: Math.abs(vol), area, size, triangles: I.length / 3, openEdges: countOpenEdges(m) };
 }
 
 export function estimate(stats: MeshStats, densityGcm3: number, spoolPriceAed: number, rates: { perHour: number; setup: number; minimum: number; markup?: number } = { perHour: RATES.machinePerHour, setup: RATES.setup, minimum: RATES.minimum }) {

@@ -9,43 +9,15 @@ import { whatsappLink } from "@/lib/config";
 import { PageHero, Section } from "@/components/Section";
 import { PrintQuote } from "@/components/PrintQuote";
 import { Icon } from "@/components/Icon";
+import { processUpload, toGeometry, PROCESS_STEPS, MAX_MB, type MeshReport } from "@/lib/meshtools";
+import { download } from "@/lib/scan";
 
-type Loaded = { geo: THREE.BufferGeometry; name: string } | { manual: "step" | "photo"; name: string } | null;
+const MAX_UPLOAD_MB = 500;
 
-async function parseModel(file: File): Promise<Loaded> {
-  const ext = file.name.split(".").pop()!.toLowerCase();
-  const buf = await file.arrayBuffer();
-  if (ext === "stl") {
-    const { STLLoader } = await import("three/examples/jsm/loaders/STLLoader.js");
-    return { geo: new STLLoader().parse(buf), name: file.name };
-  }
-  if (ext === "obj") {
-    const { OBJLoader } = await import("three/examples/jsm/loaders/OBJLoader.js");
-    return { geo: mergeObject(new OBJLoader().parse(new TextDecoder().decode(buf)), false), name: file.name };
-  }
-  if (ext === "3mf") {
-    const { ThreeMFLoader } = await import("three/examples/jsm/loaders/3MFLoader.js");
-    return { geo: mergeObject(new ThreeMFLoader().parse(buf), true), name: file.name };
-  }
-  if (ext === "step" || ext === "stp") return { manual: "step", name: file.name };
-  if (/^image\//.test(file.type)) return { manual: "photo", name: file.name };
-  throw new Error("unsupported");
-}
-
-/** Bakes all meshes into one non-indexed, Z-up geometry in mm. */
-function mergeObject(obj: THREE.Object3D, zUp: boolean) {
-  obj.updateMatrixWorld(true);
-  const parts: number[] = [];
-  obj.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrixWorld);
-    parts.push(...(g.getAttribute("position").array as Float32Array));
-  });
-  const g = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(parts, 3));
-  if (!zUp) g.rotateX(Math.PI / 2); // OBJ is usually Y-up
-  return g;
-}
+type Loaded =
+  | { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport }
+  | { manual: "step" | "photo"; name: string }
+  | null;
 
 export default function PrintPage() {
   const { t, p, aed } = useLang();
@@ -57,12 +29,24 @@ export default function PrintPage() {
   const [drag, setDrag] = useState(false);
   const [added, setAdded] = useState(false);
 
+  const [step, setStep] = useState(-1);
+
   async function onFile(f?: File) {
     if (!f) return;
-    setErr(""); setBusy(true); setAdded(false);
-    try { setModel(await parseModel(f)); }
-    catch { setErr(t("ما قدرنا نقرأ الملف. جرّب STL أو 3MF أو OBJ.", "We couldn't read that file. Try STL, 3MF or OBJ.")); }
-    setBusy(false);
+    setErr(""); setBusy(true); setAdded(false); setModel(null); setStep(0);
+    if (f.size > MAX_UPLOAD_MB * 1048576) {
+      setErr(t(`الملف أكبر من ${MAX_UPLOAD_MB} ميغا. ابعته على واتساب أو رابط تحميل.`, `File is over ${MAX_UPLOAD_MB} MB. Send it on WhatsApp or as a download link.`));
+      setBusy(false); setStep(-1); return;
+    }
+    try {
+      const r = await processUpload(f, setStep);
+      if (r.kind === "mesh") setModel({ geo: toGeometry(r.mesh), name: f.name, stl: r.stl, report: r.report });
+      else setModel({ manual: r.kind, name: f.name });
+    } catch (e) {
+      console.error(e);
+      setErr(t("ما قدرنا نقرأ الملف. جرّب STL أو 3MF أو OBJ.", "We couldn't read that file. Try STL, 3MF or OBJ."));
+    }
+    setBusy(false); setStep(-1);
   }
 
   return (
@@ -77,12 +61,23 @@ export default function PrintPage() {
       <div className="mx-auto max-w-7xl px-4 py-8">
         {!model || "manual" in model ? (
           <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-            onDrop={(e) => { e.preventDefault(); setDrag(false); onFile(e.dataTransfer.files[0]); }}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); if (!busy) onFile(e.dataTransfer.files[0]); }}
             className={`flex cursor-pointer flex-col items-center rounded-3xl border-2 border-dashed p-10 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
             <span className="grid h-16 w-16 place-items-center rounded-2xl grad"><Icon name="upload" className="h-8 w-8 text-white" /></span>
             <span className="mt-4 text-xl font-black">{busy ? t("جاري التحليل…", "Analysing…") : t("اسحب ملفك هنا أو اضغط للاختيار", "Drop your file here or tap to choose")}</span>
-            <span className="mt-1 text-muted">OBJ, 3MF, STEP, STL {t("أو صورة", "or a photo")}</span>
-            <input type="file" className="sr-only" accept=".stl,.obj,.3mf,.step,.stp,image/*" onChange={(e) => onFile(e.target.files?.[0])} />
+            <span className="mt-1 text-muted">OBJ, 3MF, STEP, STL {t("أو صورة", "or a photo")} · {t("من التلفون أو الكمبيوتر", "from phone or computer")}</span>
+            <span className="mt-1 text-xs text-muted">{t(`حتى ${MAX_UPLOAD_MB} ميغا · منصلح الـ Mesh ومنضغطه لأقل من ${MAX_MB} ميغا تلقائياً`, `Up to ${MAX_UPLOAD_MB} MB · we repair the mesh and compress it below ${MAX_MB} MB automatically`)}</span>
+            {busy && (
+              <ol className="mt-5 w-full max-w-sm space-y-1.5 text-start text-sm">
+                {PROCESS_STEPS.map((s, i) => (
+                  <li key={s.en} className={`flex items-center gap-2 ${i < step ? "text-emerald-300" : i === step ? "font-bold text-ink" : "text-muted/60"}`}>
+                    {i < step ? <Icon name="check" className="h-4 w-4" /> : i === step ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-cyan border-t-transparent" /> : <span className="h-4 w-4 rounded-full border border-line" />}
+                    {p(s)}
+                  </li>
+                ))}
+              </ol>
+            )}
+            <input type="file" className="sr-only" disabled={busy} onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
         ) : (
           <>
@@ -90,6 +85,7 @@ export default function PrintPage() {
               <h2 className="text-xl font-black">{t("السعر الفوري", "Instant price")}</h2>
               <button className="btn btn-ghost !min-h-10 text-sm" onClick={() => setModel(null)}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
             </div>
+            <MeshReportCard report={model.report} onDownload={() => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
             <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} />
             {added && <p className="mt-3 font-bold text-emerald-300">{t("انضاف للسلة ✓", "Added to cart ✓")} <Link href="/cart" className="underline">{t("ادفع الآن", "Pay now")}</Link></p>}
           </>
@@ -127,6 +123,29 @@ export default function PrintPage() {
       </Section>
     </>
   );
+}
+function MeshReportCard({ report: r, onDownload }: { report: MeshReport; onDownload: () => void }) {
+  const { t } = useLang();
+  const n = (x: number) => x.toLocaleString("en-US");
+  const mb = (x: number) => (x < 1 ? `${Math.max(1, Math.round(x * 1024))} KB` : `${x < 10 ? x.toFixed(1) : Math.round(x)} MB`);
+  return (
+    <div className="mb-5 rounded-3xl border border-emerald-400/30 bg-emerald-400/5 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <b className="flex items-center gap-2 text-emerald-300"><Icon name="check" className="h-5 w-5" />{t("الملف جاهز: صلّحنا الـ Mesh وضغطناه", "File ready: mesh repaired and compressed")}</b>
+        <button onClick={onDownload} className="btn btn-ghost !min-h-10 text-sm"><Icon name="download" className="h-4 w-4" />{t("نزّل STL المعالج", "Download processed STL")} <bdi dir="ltr">({mb(r.outMB)})</bdi></button>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <Mini label={t("الحجم", "Size")} value={<span dir="ltr">{mb(r.fileMB)} → {mb(r.outMB)}</span>} />
+        <Mini label={t("المثلثات", "Triangles")} value={<span dir="ltr">{n(r.trisIn)} → {n(r.trisOut)}</span>} />
+        <Mini label={t("مثلثات تالفة انشالت", "Bad triangles removed")} value={n(r.removed)} />
+        <Mini label={t("فتحات انسدّت", "Holes closed")} value={`${n(r.holesFilled)} / ${n(r.holesFound)}`} />
+      </div>
+      {!r.compressed && <p className="mt-3 text-xs text-muted">{t(`الملف أصلاً أقل من ${MAX_MB} ميغا، ما احتاج ضغط.`, `Already under ${MAX_MB} MB, no compression needed.`)}</p>}
+    </div>
+  );
+}
+function Mini({ label, value }: { label: string; value: React.ReactNode }) {
+  return <div className="rounded-2xl bg-white/5 p-3"><div className="text-xs text-muted">{label}</div><div className="font-black">{value}</div></div>;
 }
 function Policy({ icon, title, text }: { icon: string; title: string; text: string }) {
   return (
