@@ -6,8 +6,9 @@ import { PIPELINE_STEPS, runPipeline, fixHoles, stlBlob, download, type Pipeline
 import { useCatalog } from "@/lib/catalog";
 import { useCart } from "@/lib/cart";
 import { isScanPipelineOn } from "@/lib/config";
-import { isPreview } from "@/components/PreviewNav";
-import { photosTo3D, type AIStatus } from "@/lib/scan3d";
+import { go } from "@/components/PreviewNav";
+import { useRouter } from "next/navigation";
+import { photosTo3D, useAIReady, sendToLithophane, type AIStatus } from "@/lib/scan3d";
 import { PageHero } from "@/components/Section";
 import { Icon } from "@/components/Icon";
 import { ScanLivePreview } from "@/components/ScanLivePreview";
@@ -425,19 +426,10 @@ function Result({ result, onRescan }: { result: PipelineResult; onRescan: () => 
   );
 }
 
-/** Is photo -> 3D available? Asks the server (FAL_KEY set?) so no extra public flag is needed. */
-function useAIReady() {
-  const [st, setSt] = useState<"checking" | "ready" | "off">(isPreview ? "off" : "checking");
-  useEffect(() => {
-    if (isPreview) return;
-    fetch("/api/scan3d?ping=1").then((r) => r.json()).then((j) => setSt(j.ready ? "ready" : "off")).catch(() => setSt("off"));
-  }, []);
-  return st;
-}
-
 function PhotosReady({ files, ai, onConvert, onDemo, onCamera, onBack, onFiles }:
   { files: File[]; ai: "checking" | "ready" | "off"; onConvert: () => void; onDemo: () => void; onCamera: () => void; onBack: () => void; onFiles: (f: File[]) => void }) {
   const { t } = useLang();
+  const router = useRouter();
   const [urls, setUrls] = useState<string[]>([]);
   useEffect(() => {
     const u = files.slice(0, 8).map((f) => URL.createObjectURL(f));
@@ -471,7 +463,7 @@ function PhotosReady({ files, ai, onConvert, onDemo, onCamera, onBack, onFiles }
         <label className="btn btn-ghost cursor-pointer"><Icon name="image" />{t("أضف صور / فيديو", "Add photos / video")}
           <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles([...files, ...Array.from(e.target.files)]); e.target.value = ""; }} />
         </label>
-        <Link href="/ai-image-to-3d" className="btn btn-ghost"><Icon name="image" />{t("مصباح ليثوفين من الصورة", "Lithophane lamp from the photo")}</Link>
+        <button onClick={async () => { const img = files.find((f) => /^image\//.test(f.type)); if (img) await sendToLithophane(img); go("/ai-image-to-3d", router.push); }} className="btn btn-ghost"><Icon name="image" />{t("مصباح ليثوفين من الصورة", "Lithophane lamp from the photo")}</button>
         <a className="btn btn-ghost" target="_blank" rel="noreferrer" href={whatsappLink(t("مرحبا، عندي صورة وبدي تصمموا منها مجسم 3D", "Hi, I have a photo and want you to design a 3D model from it"))}><Icon name="whatsapp" />{t("نصمملك المجسم يدوياً", "We design it by hand")}</a>
       </div>
       <p className="mt-4 text-xs text-muted">{t("لأحسن نتيجة: الغرض بنص الصورة، خلفية بسيطة، إضاءة جيدة. إذا رفعت صور من كل الجهات منستعمل صورة من قدام وصورة من ورا.", "Best results: object centred, plain background, good light. With photos from all sides we use a front and a back view.")}</p>

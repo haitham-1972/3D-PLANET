@@ -5,7 +5,31 @@
  * /api/scan3d (fal.ai Hunyuan3D, key on the server), polls until the model is
  * ready, then repairs + compresses the result with the same pipeline as uploads.
  */
+import { useEffect, useState } from "react";
 import { readGLB, fitTo, processMesh, type Mesh, type MeshReport } from "./meshtools";
+import { isPreview } from "@/components/PreviewNav";
+
+/** Is photo -> 3D available? Asks the server (FAL_KEY set?). */
+export function useAIReady() {
+  const [st, setSt] = useState<"checking" | "ready" | "off">(isPreview ? "off" : "checking");
+  useEffect(() => {
+    if (isPreview) return;
+    fetch("/api/scan3d?ping=1").then((r) => r.json()).then((j) => setSt(j.ready ? "ready" : "off")).catch(() => setSt("off"));
+  }, []);
+  return st;
+}
+
+/** Hand a photo to the lithophane page (kept for this tab only). */
+const LITHO_KEY = "3dp-litho-photo";
+export async function sendToLithophane(file: Blob) {
+  let small: Blob = file;
+  try { small = await shrinkFile(file); } catch { /* browser can't decode it (e.g. HEIC on Chrome): pass as is */ }
+  const url = await new Promise<string>((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result as string); fr.readAsDataURL(small); });
+  try { sessionStorage.setItem(LITHO_KEY, url); } catch { /* storage full: page still opens */ }
+}
+export function takeLithophanePhoto(): string | null {
+  try { const v = sessionStorage.getItem(LITHO_KEY); sessionStorage.removeItem(LITHO_KEY); return v; } catch { return null; }
+}
 
 export type AIStatus = { phase: "prepare" | "upload" | "queue" | "build" | "download" | "repair"; position?: number };
 const DEFAULT_SIZE_MM = 100; // AI models have no real size: start at 10 cm, the customer can rescale

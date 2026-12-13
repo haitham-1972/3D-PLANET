@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { takeLithophanePhoto } from "@/lib/scan3d";
 import { useRouter } from "next/navigation";
 import { go } from "@/components/PreviewNav";
 import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog } from "@/lib/catalog";
-import { LITHO, loadImage, renderLitho, sampleImage, lithoPanelGeometry } from "@/lib/lithophane";
+import { LITHO, LITHO_TEX, loadImage, renderLitho, sampleImage, lithoPanelGeometry } from "@/lib/lithophane";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
 import type * as THREE from "three";
@@ -43,7 +44,14 @@ export default function AiImageTo3D() {
   const [side, setSide] = useState(0);
   const [panel, setPanel] = useState<THREE.BufferGeometry | null>(null);
 
-  useEffect(() => { setFaces([0, 1, 2, 3].map(() => document.createElement("canvas"))); }, []);
+  // faces keep one fixed size: WebGL textures can't change size after the first upload (that made the lamp sides black)
+  useEffect(() => { setFaces([0, 1, 2, 3].map(() => { const c = document.createElement("canvas"); c.width = c.height = LITHO_TEX; return c; })); }, []);
+  // photo sent from the print / scan page
+  useEffect(() => {
+    const url = takeLithophanePhoto(); if (!url) return;
+    const img = new Image(); img.src = url;
+    img.decode().then(() => { setSources((s) => [img, s[1], s[2], s[3]]); setNames((n) => [t("صورتك", "Your photo"), n[1], n[2], n[3]]); }).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!faces.length) return;
     const first = sources.find(Boolean) ?? null;

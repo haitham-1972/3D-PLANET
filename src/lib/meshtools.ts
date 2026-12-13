@@ -221,10 +221,13 @@ export type ReadResult = { kind: "mesh"; mesh: Mesh } | { kind: "step" } | { kin
 /** Detects the format from the name AND the content (phones often send files with no/odd extension). */
 export async function readModelFile(file: File): Promise<ReadResult> {
   const ext = (file.name.split(".").pop() || "").toLowerCase();
-  if (/^image\//.test(file.type) || ["jpg", "jpeg", "png", "heic", "heif", "webp"].includes(ext)) return { kind: "photo" };
+  if (/^image\//.test(file.type) || ["jpg", "jpeg", "jfif", "png", "heic", "heif", "webp", "avif", "gif", "bmp", "tif", "tiff"].includes(ext)) return { kind: "photo" };
   if (["step", "stp"].includes(ext)) return { kind: "step" };
   const buf = await file.arrayBuffer();
-  const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+  const head = new Uint8Array(buf, 0, Math.min(12, buf.byteLength));
+  // photos with no / wrong extension: JPEG, PNG, WebP, HEIC by their first bytes
+  const sig = String.fromCharCode(...head.slice(4, 12));
+  if ((head[0] === 0xff && head[1] === 0xd8) || (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e) || (String.fromCharCode(...head.slice(0, 4)) === "RIFF" && sig.includes("WEBP")) || /ftyp(heic|heix|mif1|avif)/.test(sig)) return { kind: "photo" };
   const isZip = head[0] === 0x50 && head[1] === 0x4b;
   let mesh: Mesh;
   const isGLB = head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46; // "glTF"

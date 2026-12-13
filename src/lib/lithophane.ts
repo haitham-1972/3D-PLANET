@@ -6,6 +6,7 @@
  */
 export const LITHO = { side: 80, rim: 4, thinnest: 0.8, thickest: 3.0 };
 const SIZE = 320;
+export const LITHO_TEX = SIZE; // size of the preview canvases (fixed)
 
 export async function loadImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);

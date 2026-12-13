@@ -1,6 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { photosTo3D, useAIReady, sendToLithophane, type AIStatus } from "@/lib/scan3d";
+import { go } from "@/components/PreviewNav";
 import * as THREE from "three";
 import { useLang } from "@/lib/i18n";
 import { QUALITY, deliveryZones } from "@/lib/data";
@@ -17,7 +20,7 @@ const MAX_UPLOAD_MB = 500;
 
 type Loaded =
   | { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport }
-  | { manual: "step" | "photo"; name: string }
+  | { manual: "step" | "photo"; name: string; file?: File }
   | null;
 
 export default function PrintPage() {
@@ -42,7 +45,7 @@ export default function PrintPage() {
     try {
       const r = await processUpload(f, setStep);
       if (r.kind === "mesh") setModel({ geo: toGeometry(r.mesh), name: f.name, stl: r.stl, report: r.report });
-      else setModel({ manual: r.kind, name: f.name });
+      else setModel({ manual: r.kind, name: f.name, file: f });
     } catch (e) {
       console.error(e);
       setErr(t("ما قدرنا نقرأ الملف. جرّب STL أو 3MF أو OBJ.", "We couldn't read that file. Try STL, 3MF or OBJ."));
@@ -92,17 +95,14 @@ export default function PrintPage() {
           </>
         )}
         {err && <p className="mt-3 font-bold text-amber-300">{err}</p>}
-        {model && "manual" in model && (
+        {model && "manual" in model && model.manual === "photo" && model.file && (
+          <PhotoTo3D file={model.file} onModel={(m) => setModel(m)} />
+        )}
+        {model && "manual" in model && model.manual === "step" && (
           <div className="mt-4 rounded-3xl border border-line bg-card p-5">
-            <b>{model.manual === "step" ? t("ملف STEP وصل", "STEP file received") : t("صورة وصلت", "Photo received")}: <bdi>{model.name}</bdi></b>
-            <p className="mt-1 text-muted">{model.manual === "step"
-              ? t("ملفات STEP بتحتاج تحويل من مهندسنا. ابعتلنا الملف على واتساب ومنرجعلك بالسعر خلال ساعة.", "STEP files need conversion by our engineer. Send it on WhatsApp and we'll reply with the price within an hour.")
-              : t("من الصورة منصمملك الموديل (خدمة تصميم 3D)، أو جرّب تحويل الصورة لليثوفين مباشرة.", "We can model it from your photo (3D design service), or turn the photo into a lithophane right now.")}</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <a className="btn btn-primary" target="_blank" rel="noreferrer" href={whatsappLink(t(`مرحبا، بدي سعر لطباعة ${model.name}`, `Hi, I'd like a price to print ${model.name}`))}><Icon name="whatsapp" />WhatsApp</a>
-              {model.manual === "photo" && <Link href="/scan" className="btn btn-primary"><Icon name="sparkle" />{t("حوّل الصورة لمجسم 3D", "Turn the photo into a 3D model")}</Link>}
-              {model.manual === "photo" && <Link href="/ai-image-to-3d" className="btn btn-ghost"><Icon name="image" />{t("مصباح ليثوفين من الصورة", "Lithophane lamp from the photo")}</Link>}
-            </div>
+            <b>{t("ملف STEP وصل", "STEP file received")}: <bdi>{model.name}</bdi></b>
+            <p className="mt-1 text-muted">{t("ملفات STEP بتحتاج تحويل من مهندسنا. ابعتلنا الملف على واتساب ومنرجعلك بالسعر خلال ساعة.", "STEP files need conversion by our engineer. Send it on WhatsApp and we'll reply with the price within an hour.")}</p>
+            <a className="btn btn-primary mt-3" target="_blank" rel="noreferrer" href={whatsappLink(t(`مرحبا، بدي سعر لطباعة ${model.name}`, `Hi, I'd like a price to print ${model.name}`))}><Icon name="whatsapp" />WhatsApp</a>
           </div>
         )}
       </div>
@@ -126,6 +126,56 @@ export default function PrintPage() {
     </>
   );
 }
+/** A photo was uploaded: turn it into a 3D model with AI, or into a lithophane. */
+function PhotoTo3D({ file, onModel }: { file: File; onModel: (m: { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport }) => void }) {
+  const { t } = useLang();
+  const router = useRouter();
+  const ai = useAIReady();
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState<AIStatus["phase"] | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { const u = URL.createObjectURL(file); setUrl(u); return () => URL.revokeObjectURL(u); }, [file]); // eslint-disable-line react-hooks/set-state-in-effect
+  async function convert() {
+    setErr(""); setBusy("prepare");
+    try {
+      const r = await photosTo3D([file], (s) => setBusy(s.phase));
+      onModel({ geo: toGeometry(r.mesh), name: file.name.replace(/\.[^.]+$/, "") + "-3d.stl", stl: r.stl, report: r.report });
+    } catch (e) {
+      setErr((e as Error).message === "daily_limit"
+        ? t("وصلت للحد اليومي للتحويلات المجانية. جرّب بكرة أو راسلنا على واتساب.", "You reached today's free conversions. Try tomorrow or message us on WhatsApp.")
+        : t("ما قدرنا نحوّل الصورة. جرّب صورة أوضح: الغرض بالنص، خلفية بسيطة، إضاءة جيدة.", "We couldn't convert that photo. Try a clearer one: object centred, plain background, good light."));
+    }
+    setBusy(null);
+  }
+  const phase = busy === "queue" || busy === "build" ? t("الذكاء الاصطناعي عم يبني المجسم… (1 إلى 3 دقايق)", "AI is building the model… (1 to 3 minutes)")
+    : busy === "download" || busy === "repair" ? t("إصلاح الـ Mesh وضغطه…", "Repairing and compressing the mesh…")
+    : t("رفع الصورة…", "Uploading the photo…");
+  return (
+    <div className="mt-4 rounded-3xl border border-violet/40 bg-card p-5 sm:p-6">
+      <div className="flex flex-wrap items-center gap-4">
+        {url && <img src={url} alt="" className="h-28 w-28 rounded-2xl object-cover" />} {/* eslint-disable-line @next/next/no-img-element */}
+        <div className="min-w-0 flex-1">
+          <b className="text-lg">{t("صورتك وصلت", "Your photo is here")}</b>
+          <p className="text-sm text-muted">{t("شو بدك نعمل فيها؟", "What would you like to make from it?")}</p>
+        </div>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <button onClick={convert} disabled={ai !== "ready" || !!busy} className="btn btn-primary text-lg disabled:opacity-50">
+          {busy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <Icon name="sparkle" />}
+          {busy ? t("جاري التحويل…", "Converting…") : t("حوّل لمجسم 3D", "Turn into a 3D model")}
+        </button>
+        <button onClick={async () => { await sendToLithophane(file); go("/ai-image-to-3d", router.push); }} disabled={!!busy} className="btn btn-ghost text-lg">
+          <Icon name="image" />{t("اعمل منها ليثوفين مضيء", "Make a lit lithophane")}
+        </button>
+      </div>
+      {busy && <p className="mt-3 text-sm font-bold text-cyan">{phase}</p>}
+      {ai === "off" && <p className="mt-3 text-sm text-amber-200">{t("التحويل لمجسم 3D مش مفعّل على هذا الموقع بعد. الليثوفين شغّال.", "3D conversion is not switched on for this site yet. Lithophane works.")}</p>}
+      {err && <p className="mt-3 text-sm font-bold text-amber-200">{err}</p>}
+      <a className="mt-3 inline-block text-sm text-muted underline" target="_blank" rel="noreferrer" href={whatsappLink(t("مرحبا، عندي صورة وبدي تصمموا منها مجسم 3D", "Hi, I have a photo and want you to design a 3D model from it"))}>{t("أو نصمملك المجسم يدوياً على واتساب", "Or we design it by hand on WhatsApp")}</a>
+    </div>
+  );
+}
+
 function Policy({ icon, title, text }: { icon: string; title: string; text: string }) {
   return (
     <div className="rounded-3xl border border-line bg-card p-5">
