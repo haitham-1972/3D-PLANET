@@ -12,13 +12,19 @@ import { ScanLivePreview } from "@/components/ScanLivePreview";
 import { ModelViewer } from "@/components/ModelViewer";
 import { PrintQuote } from "@/components/PrintQuote";
 import Link from "next/link";
+import { processUpload, toGeometry, type MeshReport } from "@/lib/meshtools";
+import { MeshReportCard } from "@/components/MeshReportCard";
+import { whatsappLink } from "@/lib/config";
 
 async function askMotionPermission() {
   const D = (typeof DeviceOrientationEvent !== "undefined" ? DeviceOrientationEvent : null) as unknown as { requestPermission?: () => Promise<string> } | null;
   if (D?.requestPermission) { try { await D.requestPermission(); } catch {} }
 }
 
-type Stage = "intro" | "capture" | "processing" | "result";
+type Stage = "intro" | "capture" | "processing" | "result" | "model" | "few";
+const MIN_PHOTOS = 20; // photogrammetry needs many overlapping views
+type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport };
+const isMediaFile = (f: File) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|mp4|mov|webm)$/i.test(f.name);
 const BINS = 36; // 10° each
 
 export default function ScanPage() {
@@ -26,6 +32,26 @@ export default function ScanPage() {
   const [stage, setStage] = useState<Stage>("intro");
   const [frames, setFrames] = useState<Blob[]>([]);
   const [result, setResult] = useState<PipelineResult | null>(null);
+  const [model, setModel] = useState<Model3D | null>(null);
+  const [err, setErr] = useState("");
+
+  async function onFiles(files: File[]) {
+    setErr("");
+    const mesh = files.find((f) => !isMediaFile(f));
+    if (mesh) {
+      // a real 3D file (STL / OBJ / 3MF): repair + compress it for real, no demo
+      setStage("processing");
+      try {
+        const r = await processUpload(mesh, () => {});
+        if (r.kind !== "mesh") throw new Error(r.kind);
+        setModel({ geo: toGeometry(r.mesh), name: mesh.name, stl: r.stl, report: r.report }); setStage("model");
+      } catch { setErr(t("ما قدرنا نقرأ الملف. جرّب STL أو 3MF أو OBJ.", "We couldn't read that file. Try STL, 3MF or OBJ.")); setStage("intro"); }
+      return;
+    }
+    setFrames(files);
+    const hasVideo = files.some((f) => /^video\//.test(f.type) || /\.(mp4|mov|webm)$/i.test(f.name));
+    setStage(hasVideo || files.length >= MIN_PHOTOS ? "processing" : "few");
+  }
 
   return (
     <>
@@ -34,9 +60,12 @@ export default function ScanPage() {
         <Steps stage={stage} />
       </PageHero>
       <div className="mx-auto max-w-7xl px-4 py-8">
-        {stage === "intro" && <Intro onStart={() => { askMotionPermission(); setStage("capture"); }} onFiles={(f) => { setFrames(f); setStage("processing"); }} />}
+        {err && <p className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 font-bold text-amber-200">{err}</p>}
+        {stage === "intro" && <Intro onStart={() => { askMotionPermission(); setStage("capture"); }} onFiles={onFiles} />}
+        {stage === "few" && <TooFew files={frames as File[]} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("intro")} onFiles={onFiles} />}
+        {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setStage("intro"); }} />}
         {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage("processing"); }} />}
-        {stage === "processing" && <Processing frames={frames} onDone={(r) => { setResult(r); setStage("result"); }} />}
+        {stage === "processing" && (model === null && frames.length ? <Processing frames={frames} onDone={(r) => { setResult(r); setStage("result"); }} /> : <div className="grid place-items-center rounded-3xl border border-line bg-card p-10 font-black"><span className="h-8 w-8 animate-spin rounded-full border-4 border-cyan border-t-transparent" /><span className="mt-3">{t("جاري معالجة الملف…", "Processing your file…")}</span></div>)}
         {stage === "result" && result && <Result result={result} onRescan={() => { setResult(null); setFrames([]); setStage("capture"); }} />}
       </div>
     </>
@@ -58,7 +87,7 @@ function Steps({ stage }: { stage: Stage }) {
   );
 }
 
-function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: Blob[]) => void }) {
+function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: File[]) => void }) {
   const { t } = useLang();
   const tips = [
     ["sparkle", t("إضاءة جيدة بدون ظلال قوية", "Good, even light, no harsh shadows")],
@@ -83,10 +112,15 @@ function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: Blob[])
         <div className="mt-6 flex flex-wrap gap-3">
           <button onClick={onStart} className="btn btn-primary text-lg"><Icon name="camera" />{t("افتح الكاميرا وابدأ", "Open camera & start")}</button>
           <label className="btn btn-ghost cursor-pointer">
-            <Icon name="upload" />{t("أو ارفع صور / فيديو", "Or upload photos / video")}
-            <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => e.target.files?.length && onFiles(Array.from(e.target.files))} />
+            <Icon name="image" />{t("ارفع صور / فيديو", "Upload photos / video")}
+            <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
+          </label>
+          <label className="btn btn-ghost cursor-pointer">
+            <Icon name="upload" />{t("ارفع ملف 3D (STL / OBJ / 3MF)", "Upload a 3D file (STL / OBJ / 3MF)")}
+            <input type="file" className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
           </label>
         </div>
+        <p className="mt-3 text-sm text-muted">{t(`للمسح من الصور: ${MIN_PHOTOS} صورة على الأقل من كل الجهات، أو فيديو تلف فيه حول الغرض.`, `To scan from photos: at least ${MIN_PHOTOS} photos from all sides, or a video walking around the object.`)}</p>
         <p className="mt-4 text-sm text-muted">{t("المعاينة مجانية. بتدفع بس إذا قررت تطبع.", "Preview is free. You only pay if you decide to print.")}</p>
       </div>
     </div>
@@ -299,7 +333,7 @@ function Result({ result, onRescan }: { result: PipelineResult; onRescan: () => 
   const { add } = useCart();
   const [geo, setGeo] = useState<THREE.BufferGeometry>(result.hi);
   const [holes, setHoles] = useState(result.holes);
-  const [dialog, setDialog] = useState(result.holes > 0);
+  const [dialog, setDialog] = useState(result.holes > 0 && isScanPipelineOn());
   const [fixing, setFixing] = useState(false);
   const [view, setView] = useState<"solid" | "wire">("solid");
   const [added, setAdded] = useState(false);
@@ -312,10 +346,19 @@ function Result({ result, onRescan }: { result: PipelineResult; onRescan: () => 
 
   return (
     <div className="space-y-10">
+      {!isScanPipelineOn() && (
+        <div className="flex gap-3 rounded-3xl border border-amber-400/50 bg-amber-400/10 p-5 text-amber-100">
+          <Icon name="warn" className="h-7 w-7 shrink-0 text-amber-300" />
+          <div>
+            <b className="text-lg">{t("وضع تجريبي: هذا مجسم عيّنة (مزهرية)، مو مجسم صورك", "Demo mode: this is a sample model (a vase), not your photos")}</b>
+            <p className="mt-1 text-sm">{t("تحويل الصور لمجسم حقيقي بيشتغل لما نوصل سيرفر المسح. صورك وصلت، بس المعاينة هون للعرض فقط.", "Turning your photos into a real model starts once the scanning server is connected. Your photos arrived; this preview is for show only.")}</p>
+          </div>
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
         <div className="overflow-hidden rounded-3xl border border-line bg-gradient-to-b from-[#161a4a] to-[#0b0d27]">
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
-            <b>{t("معاينة مجانية", "Free preview")}</b>
+            <b>{t("معاينة مجانية", "Free preview")}{!isScanPipelineOn() && <span className="ms-2 chip bg-amber-400/20 text-xs text-amber-200">{t("عيّنة", "Sample")}</span>}</b>
             <div className="flex gap-1 rounded-full bg-white/5 p-1 text-sm">
               {(["solid", "wire"] as const).map((v) => (
                 <button key={v} onClick={() => setView(v)} className={`rounded-full px-3 py-1 font-bold ${view === v ? "bg-violet" : "text-muted"}`}>{v === "solid" ? t("مجسم", "Solid") : t("شبكة", "Mesh")}</button>
@@ -375,6 +418,58 @@ function Result({ result, onRescan }: { result: PipelineResult; onRescan: () => 
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function TooFew({ files, onCamera, onBack, onFiles }: { files: File[]; onCamera: () => void; onBack: () => void; onFiles: (f: File[]) => void }) {
+  const { t } = useLang();
+  const [urls, setUrls] = useState<string[]>([]);
+  useEffect(() => {
+    const u = files.slice(0, 8).map((f) => URL.createObjectURL(f));
+    setUrls(u); // eslint-disable-line react-hooks/set-state-in-effect
+    return () => u.forEach((x) => URL.revokeObjectURL(x));
+  }, [files]);
+  const one = files.length === 1;
+  return (
+    <div className="mx-auto max-w-3xl rounded-3xl border border-line bg-card p-6 sm:p-8">
+      <div className="flex gap-3">
+        <Icon name="warn" className="h-8 w-8 shrink-0 text-amber-300" />
+        <div>
+          <h2 className="text-xl font-black">{one ? t("صورة وحدة ما بتكفي للمسح", "One photo is not enough to scan") : t(`${files.length} صور ما بيكفوا للمسح`, `${files.length} photos are not enough to scan`)}</h2>
+          <p className="mt-1 text-muted">{t(`المسح 3D بيحتاج ${MIN_PHOTOS} صورة على الأقل للغرض نفسه من كل الجهات (أو فيديو تلف فيه حوله)، لأن الكمبيوتر بيقارن الصور ليعرف العمق.`, `3D scanning needs at least ${MIN_PHOTOS} photos of the same object from every side (or a video walking around it), because depth is worked out by comparing the photos.`)}</p>
+        </div>
+      </div>
+      <div className="mt-5 flex gap-2 overflow-x-auto no-scrollbar">
+        {urls.map((u, i) => files[i] && /^image\//.test(files[i].type)
+          ? <img key={u} src={u} alt="" className="h-24 w-24 shrink-0 rounded-xl object-cover" /> // eslint-disable-line @next/next/no-img-element
+          : <span key={u} className="grid h-24 w-24 shrink-0 place-items-center rounded-xl bg-white/5 text-xs text-muted">{files[i]?.name}</span>)}
+      </div>
+      <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        <button onClick={onCamera} className="btn btn-primary"><Icon name="camera" />{t("افتح الكاميرا وامسح 360°", "Open camera, scan 360°")}</button>
+        <label className="btn btn-ghost cursor-pointer"><Icon name="image" />{t("ارفع صور أكثر / فيديو", "Upload more photos / video")}
+          <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles([...files, ...Array.from(e.target.files)]); e.target.value = ""; }} />
+        </label>
+        <a className="btn btn-ghost" target="_blank" rel="noreferrer" href={whatsappLink(t("مرحبا، عندي صورة وبدي تصمموا منها مجسم 3D", "Hi, I have a photo and want you to design a 3D model from it"))}><Icon name="whatsapp" />{t("نصمملك المجسم من الصورة", "We design the model from your photo")}</a>
+        <Link href="/ai-image-to-3d" className="btn btn-ghost"><Icon name="sparkle" />{t("حوّل الصورة لمصباح ليثوفين", "Turn the photo into a lithophane lamp")}</Link>
+      </div>
+      <button onClick={onBack} className="mt-4 text-sm text-muted underline">{t("رجوع", "Back")}</button>
+    </div>
+  );
+}
+
+function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => void }) {
+  const { t } = useLang();
+  const [added, setAdded] = useState(false);
+  return (
+    <div>
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-xl font-black">{t("ملفك جاهز للطباعة", "Your file is ready to print")}</h2>
+        <button className="btn btn-ghost !min-h-10 text-sm" onClick={onAnother}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
+      </div>
+      <MeshReportCard report={model.report} onDownload={() => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
+      <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} />
+      {added && <p className="mt-3 font-bold text-emerald-300">{t("انضاف للسلة ✓", "Added to cart ✓")} <Link href="/cart" className="underline">{t("روح للسلة", "Go to cart")}</Link></p>}
     </div>
   );
 }
