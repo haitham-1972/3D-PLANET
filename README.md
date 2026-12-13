@@ -31,6 +31,7 @@ Static preview (no server routes): `ASSET_PREFIX=. NEXT_PUBLIC_PREVIEW=1 ./scrip
 | Payments | `src/lib/payments.ts`, `src/app/api/checkout`, `api/payments/webhook` | A UAE gateway account with Apple Pay + Google Pay (Stripe sample included; Checkout.com / Telr / Network International also fit) |
 | Bambu live tracking | `src/lib/bambu.ts`, `src/app/api/bambu/status` | Bambu account + printer serials; a small worker on MQTT that writes `print_jobs` |
 | Scan → mesh pipeline | `src/lib/scan.ts` | A photogrammetry backend (e.g. COLMAP/OpenMVS on a GPU box, or a scanning API) exposing `/jobs` |
+| Photo → 3D (AI) | `src/app/api/scan3d`, `src/lib/scan3d.ts` | fal.ai key in `FAL_KEY` (server) and `NEXT_PUBLIC_IMAGE_TO_3D=1`. Uses Hunyuan3D v3.1 Pro, shape only. About $0.375 per model (+$0.15 with a back photo). `SCAN3D_DAILY_LIMIT_PER_IP` caps free previews |
 | WhatsApp / email | `.env` | Real number and address |
 
 Prices are edited in /admin (Supabase tables `products` + `site_settings`; in demo mode they're kept in the browser). `src/lib/data.ts` and `src/lib/catalog.tsx` hold only the starting defaults.

@@ -5,7 +5,8 @@ import { useLang } from "@/lib/i18n";
 import { PIPELINE_STEPS, runPipeline, fixHoles, stlBlob, download, type PipelineResult } from "@/lib/scan";
 import { useCatalog } from "@/lib/catalog";
 import { useCart } from "@/lib/cart";
-import { isScanPipelineOn } from "@/lib/config";
+import { isScanPipelineOn, isImageTo3DOn } from "@/lib/config";
+import { photosTo3D, type AIStatus } from "@/lib/scan3d";
 import { PageHero } from "@/components/Section";
 import { Icon } from "@/components/Icon";
 import { ScanLivePreview } from "@/components/ScanLivePreview";
@@ -21,9 +22,9 @@ async function askMotionPermission() {
   if (D?.requestPermission) { try { await D.requestPermission(); } catch {} }
 }
 
-type Stage = "intro" | "capture" | "processing" | "result" | "model" | "few";
+type Stage = "intro" | "capture" | "processing" | "result" | "model" | "few" | "ai";
 const MIN_PHOTOS = 20; // photogrammetry needs many overlapping views
-type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport };
+type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport; ai?: boolean };
 const isMediaFile = (f: File) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|mp4|mov|webm)$/i.test(f.name);
 const BINS = 36; // 10° each
 
@@ -49,6 +50,7 @@ export default function ScanPage() {
       return;
     }
     setFrames(files);
+    if (isImageTo3DOn()) { setStage("ai"); return; }
     const hasVideo = files.some((f) => /^video\//.test(f.type) || /\.(mp4|mov|webm)$/i.test(f.name));
     setStage(hasVideo || files.length >= MIN_PHOTOS ? "processing" : "few");
   }
@@ -64,7 +66,8 @@ export default function ScanPage() {
         {stage === "intro" && <Intro onStart={() => { askMotionPermission(); setStage("capture"); }} onFiles={onFiles} />}
         {stage === "few" && <TooFew files={frames as File[]} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("intro")} onFiles={onFiles} />}
         {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setStage("intro"); }} />}
-        {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage("processing"); }} />}
+        {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage(isImageTo3DOn() ? "ai" : "processing"); }} />}
+        {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel(m); setStage("model"); }} onFail={(e) => { setErr(e); setStage("intro"); }} />}
         {stage === "processing" && (model === null && frames.length ? <Processing frames={frames} onDone={(r) => { setResult(r); setStage("result"); }} /> : <div className="grid place-items-center rounded-3xl border border-line bg-card p-10 font-black"><span className="h-8 w-8 animate-spin rounded-full border-4 border-cyan border-t-transparent" /><span className="mt-3">{t("جاري معالجة الملف…", "Processing your file…")}</span></div>)}
         {stage === "result" && result && <Result result={result} onRescan={() => { setResult(null); setFrames([]); setStage("capture"); }} />}
       </div>
@@ -467,9 +470,62 @@ function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => vo
         <h2 className="text-xl font-black">{t("ملفك جاهز للطباعة", "Your file is ready to print")}</h2>
         <button className="btn btn-ghost !min-h-10 text-sm" onClick={onAnother}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
       </div>
+      {model.ai && (
+        <div className="mb-4 flex gap-3 rounded-2xl border border-cyan/40 bg-cyan/10 p-4 text-sm">
+          <Icon name="sparkle" className="h-5 w-5 shrink-0 text-cyan" />
+          <span>{t("المجسم معمول بالذكاء الاصطناعي من صورتك. تأكد من الشكل قبل الطباعة. حطّينا الحجم 10 سم، وفيك تغيّره من خانة الحجم %.", "This model was made by AI from your photo. Check the shape before printing. We set it to 10 cm; change it with Scale %.")}</span>
+        </div>
+      )}
       <MeshReportCard report={model.report} onDownload={() => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
       <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} />
       {added && <p className="mt-3 font-bold text-emerald-300">{t("انضاف للسلة ✓", "Added to cart ✓")} <Link href="/cart" className="underline">{t("روح للسلة", "Go to cart")}</Link></p>}
+    </div>
+  );
+}
+
+function AIProcessing({ frames, onDone, onFail }: { frames: Blob[]; onDone: (m: Model3D) => void; onFail: (msg: string) => void }) {
+  const { t } = useLang();
+  const [st, setSt] = useState<AIStatus>({ phase: "prepare" });
+  const [secs, setSecs] = useState(0);
+  const started = useRef(false);
+  useEffect(() => {
+    const iv = setInterval(() => setSecs((s) => s + 1), 1000);
+    if (!started.current) {
+      started.current = true;
+      photosTo3D(frames, setSt)
+        .then((r) => onDone({ geo: toGeometry(r.mesh), name: "ai-scan.stl", stl: r.stl, report: r.report, ai: true }))
+        .catch((e: Error) => onFail(e.message === "daily_limit"
+          ? t("وصلت للحد اليومي للمعاينات المجانية. جرّب بكرة أو راسلنا على واتساب.", "You reached today's free preview limit. Try tomorrow or message us on WhatsApp.")
+          : t("ما قدرنا نعمل مجسم من الصورة. جرّب صورة أوضح: الغرض بالنص، خلفية بسيطة، إضاءة جيدة.", "We couldn't build a model from that photo. Try a clearer one: object centred, plain background, good light.")));
+    }
+    return () => clearInterval(iv);
+  }, [frames, onDone, onFail, t]);
+  const phases: [AIStatus["phase"][], string][] = [
+    [["prepare", "upload"], t("تجهيز ورفع الصورة", "Preparing and uploading the photo")],
+    [["queue", "build"], t("الذكاء الاصطناعي عم يبني المجسم 3D", "AI is building the 3D model")],
+    [["download", "repair"], t("إصلاح الـ Mesh وضغطه لأقل من 20 ميغا", "Repairing the mesh, compressing below 20 MB")],
+  ];
+  const cur = phases.findIndex(([ps]) => ps.includes(st.phase));
+  return (
+    <div className="mx-auto max-w-2xl rounded-3xl border border-line bg-card p-6 sm:p-8">
+      <div className="flex items-center gap-3">
+        <span className="grid h-12 w-12 place-items-center rounded-2xl grad"><Icon name="sparkle" className="h-6 w-6 text-white" /></span>
+        <div>
+          <h2 className="text-xl font-black">{t("تحويل الصورة إلى مجسم 3D", "Turning your photo into a 3D model")}</h2>
+          <p className="text-sm text-muted">{t("بياخد عادةً 1 إلى 3 دقايق", "Usually takes 1 to 3 minutes")} · <span dir="ltr">{Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")}</span></p>
+        </div>
+      </div>
+      <ol className="mt-6 space-y-3">
+        {phases.map(([, label], i) => (
+          <li key={label} className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${i === cur ? "bg-violet/15" : "bg-white/5"}`}>
+            <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-sm font-black ${i < cur ? "bg-emerald-500 text-black" : i === cur ? "grad" : "bg-white/10 text-muted"}`}>
+              {i < cur ? <Icon name="check" className="h-4 w-4" /> : i === cur ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" /> : i + 1}
+            </span>
+            <span className={`flex-1 font-semibold ${i > cur ? "text-muted" : ""}`}>{label}</span>
+            {i === cur && st.phase === "queue" && st.position != null && <span className="text-sm text-cyan">{t(`بالدور: ${st.position + 1}`, `Queue: ${st.position + 1}`)}</span>}
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

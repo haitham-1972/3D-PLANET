@@ -100,7 +100,8 @@ export default function PrintPage() {
               : t("من الصورة منصمملك الموديل (خدمة تصميم 3D)، أو جرّب تحويل الصورة لليثوفين مباشرة.", "We can model it from your photo (3D design service), or turn the photo into a lithophane right now.")}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <a className="btn btn-primary" target="_blank" rel="noreferrer" href={whatsappLink(t(`مرحبا، بدي سعر لطباعة ${model.name}`, `Hi, I'd like a price to print ${model.name}`))}><Icon name="whatsapp" />WhatsApp</a>
-              {model.manual === "photo" && <Link href="/ai-image-to-3d" className="btn btn-ghost"><Icon name="image" />{t("صورة إلى 3D", "AI Image to 3D")}</Link>}
+              {model.manual === "photo" && <Link href="/scan" className="btn btn-primary"><Icon name="sparkle" />{t("حوّل الصورة لمجسم 3D", "Turn the photo into a 3D model")}</Link>}
+              {model.manual === "photo" && <Link href="/ai-image-to-3d" className="btn btn-ghost"><Icon name="image" />{t("مصباح ليثوفين من الصورة", "Lithophane lamp from the photo")}</Link>}
             </div>
           </div>
         )}

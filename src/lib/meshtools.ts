@@ -186,6 +186,36 @@ async function read3MF(buf: ArrayBuffer): Promise<Mesh> {
   return { verts: w.result(), idx: ib.result() };
 }
 
+/** GLB / glTF binary (what AI photo-to-3D services return). Y-up -> Z-up. */
+export async function readGLB(buf: ArrayBuffer): Promise<Mesh> {
+  const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+  const gltf = await new GLTFLoader().parseAsync(buf, "");
+  gltf.scene.updateMatrixWorld(true);
+  const w = new Welder(1 << 16), ib = new IdxBuf(1 << 16), v = new THREE.Vector3();
+  const upZ = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  gltf.scene.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    const pos = m.geometry.getAttribute("position"); const mat = upZ.clone().multiply(m.matrixWorld);
+    const ids = new Uint32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(mat); ids[i] = w.add(v.x, v.y, v.z); }
+    const ix = m.geometry.index;
+    const n = ix ? ix.count : pos.count;
+    for (let i = 0; i + 2 < n; i += 3) ib.push3(ids[ix ? ix.getX(i) : i], ids[ix ? ix.getX(i + 1) : i + 1], ids[ix ? ix.getX(i + 2) : i + 2]);
+  });
+  return { verts: w.result(), idx: ib.result() };
+}
+
+/** Scale a mesh so its longest side is `mm` and it sits on the bed (z = 0). */
+export function fitTo(m: Mesh, mm: number): Mesh {
+  const V = m.verts; const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < V.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], V[i + k]); max[k] = Math.max(max[k], V[i + k]); }
+  const s = mm / Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 1e-9);
+  const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
+  const out = new Float32Array(V.length);
+  for (let i = 0; i < V.length; i += 3) for (let k = 0; k < 3; k++) out[i + k] = (V[i + k] - c[k]) * s;
+  return { verts: out, idx: m.idx };
+}
+
 export type ReadResult = { kind: "mesh"; mesh: Mesh } | { kind: "step" } | { kind: "photo" };
 
 /** Detects the format from the name AND the content (phones often send files with no/odd extension). */
@@ -197,7 +227,9 @@ export async function readModelFile(file: File): Promise<ReadResult> {
   const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
   const isZip = head[0] === 0x50 && head[1] === 0x4b;
   let mesh: Mesh;
-  if (ext === "3mf" || isZip) mesh = await read3MF(buf);
+  const isGLB = head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46; // "glTF"
+  if (ext === "glb" || isGLB) mesh = await readGLB(buf);
+  else if (ext === "3mf" || isZip) mesh = await read3MF(buf);
   else if (ext === "obj") mesh = readOBJ(new TextDecoder().decode(buf));
   else if (ext === "stl" || isBinarySTL(buf) || /solid/i.test(new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(80, buf.byteLength))))) {
     mesh = isBinarySTL(buf) ? readBinarySTL(buf) : readAsciiSTL(new TextDecoder().decode(buf));
@@ -385,9 +417,14 @@ export async function processUpload(file: File, onStep: (i: number) => void) {
   onStep(0); await tick();
   const r = await readModelFile(file);
   if (r.kind !== "mesh") return r;
-  const trisIn = r.mesh.idx.length / 3;
+  return processMesh(r.mesh, file.size / 1048576, onStep);
+}
+
+/** Steps 1-4 on a mesh that is already in memory (uploads and AI results). */
+export async function processMesh(mesh: Mesh, fileMB: number, onStep: (i: number) => void = () => {}) {
+  const trisIn = mesh.idx.length / 3;
   onStep(1); await tick();
-  const c = clean(r.mesh);
+  const c = clean(mesh);
   onStep(2); await tick();
   const f = fillHoles(c.mesh);
   onStep(3); await tick();
@@ -395,7 +432,7 @@ export async function processUpload(file: File, onStep: (i: number) => void) {
   onStep(4); await tick();
   const stl = meshToSTL(small);
   const report: MeshReport = {
-    fileMB: file.size / 1048576, trisIn, trisOut: small.idx.length / 3, outMB: stl.size / 1048576,
+    fileMB, trisIn, trisOut: small.idx.length / 3, outMB: stl.size / 1048576,
     removed: c.removed, holesFound: f.found, holesFilled: f.filled,
     openEdges: countOpenEdges(small), compressed: small !== f.mesh,
   };

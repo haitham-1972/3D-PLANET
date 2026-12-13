@@ -30,6 +30,8 @@ export const isSupabaseOn = () => !!(config.supabase.url && config.supabase.anon
 export const isPaymentsOn = () => !!(config.payments.provider && config.payments.publishableKey);
 export const isBambuOn = () => config.bambu.enabled;
 export const isScanPipelineOn = () => !!config.scanPipeline.endpoint;
+/** Photo -> 3D through /api/scan3d (fal.ai). Needs FAL_KEY on the server. */
+export const isImageTo3DOn = () => process.env.NEXT_PUBLIC_IMAGE_TO_3D === "1";
 
 export const whatsappLink = (text: string) =>
   `https://wa.me/${config.whatsapp}?text=${encodeURIComponent(text)}`;
