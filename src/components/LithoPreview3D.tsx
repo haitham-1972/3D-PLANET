@@ -4,6 +4,12 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 export type LithoShape = "lamp" | "shadow" | "sphere" | "cylinder" | "heart" | "cube" | "star" | "panel";
+export const LITHO_SHAPES: { id: LithoShape; ar: string; en: string }[] = [
+  { id: "lamp", ar: "مصباح", en: "Lamp" }, { id: "shadow", ar: "صورة الظل", en: "Shadow Picture" },
+  { id: "sphere", ar: "كرة", en: "Sphere" }, { id: "cylinder", ar: "أسطوانة", en: "Cylinder" },
+  { id: "heart", ar: "قلب", en: "Heart" }, { id: "cube", ar: "مكعب", en: "Cube" },
+  { id: "star", ar: "نجمة", en: "Star" }, { id: "panel", ar: "لوحة", en: "Panel" },
+];
 
 function maskShape(kind: "heart" | "star") {
   const s = new THREE.Shape();

@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type * as THREE from "three";
 import { useLang } from "@/lib/i18n";
 import { filaments, QUALITY } from "@/lib/data";
@@ -10,7 +10,8 @@ import { ModelViewer } from "./ModelViewer";
 import { useCatalog } from "@/lib/catalog";
 
 /** Live weight / time / price for a mesh. Quality is fixed: High 0.12mm. */
-export function PrintQuote({ geometry, fileName, onAdded }: { geometry: THREE.BufferGeometry; fileName: string; onAdded?: () => void }) {
+/** With `side`, the print options sit under the viewer and `side` gets its own column. */
+export function PrintQuote({ geometry, fileName, onAdded, side }: { geometry: THREE.BufferGeometry; fileName: string; onAdded?: () => void; side?: ReactNode }) {
   const { t, p, aed, lang } = useLang();
   const { add } = useCart();
   const { settings } = useCatalog();
@@ -27,8 +28,7 @@ export function PrintQuote({ geometry, fileName, onAdded }: { geometry: THREE.Bu
   const est = estimate(scaled, f.density, settings.filaments[f.id]?.price ?? f.price, settings.rates);
   const tooBig = scaled.size.x > 256 || scaled.size.y > 256 || scaled.size.z > 256;
 
-  return (
-    <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+  const viewer = (
       <div className="overflow-hidden rounded-3xl border border-line bg-gradient-to-b from-[#161a4a] to-[#0b0d27]">
         <ModelViewer geometry={geometry} color={color.hex} className="h-[340px] sm:h-[420px]" />
         <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line px-5 py-3 text-sm text-muted">
@@ -37,8 +37,9 @@ export function PrintQuote({ geometry, fileName, onAdded }: { geometry: THREE.Bu
           <span>{stats.triangles.toLocaleString("en-US")} {t("مثلث", "triangles")}</span>
         </div>
       </div>
-
-      <div className="space-y-5">
+  );
+  const options = (
+      <div className={side ? "space-y-5 rounded-3xl border border-line bg-card p-5" : "space-y-5"}>
         {stats.openEdges > 0 && (
           <div className="flex gap-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 text-amber-100">
             <Icon name="warn" className="h-6 w-6 shrink-0 text-amber-300" />
@@ -107,6 +108,17 @@ export function PrintQuote({ geometry, fileName, onAdded }: { geometry: THREE.Bu
           {tooBig && <p className="mt-2 text-sm text-amber-300">{t("القطعة أكبر من 256 مم: صغّر الحجم أو تواصل معنا لتقسيمها.", "Part is larger than 256 mm: scale it down or contact us to split it.")}</p>}
         </div>
       </div>
+  );
+  if (side) return (
+    <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
+      <div className="space-y-5">{viewer}{options}</div>
+      <aside className="lg:sticky lg:top-24 lg:self-start">{side}</aside>
+    </div>
+  );
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+      {viewer}
+      {options}
     </div>
   );
 }

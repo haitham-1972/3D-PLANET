@@ -13,14 +13,9 @@ import type * as THREE from "three";
 import { useCart } from "@/lib/cart";
 import { PageHero } from "@/components/Section";
 import { Icon } from "@/components/Icon";
-import { LithoPreview3D, type LithoShape } from "@/components/LithoPreview3D";
+import { LithoPreview3D, LITHO_SHAPES, type LithoShape } from "@/components/LithoPreview3D";
 
-const SHAPES: { id: LithoShape; ar: string; en: string }[] = [
-  { id: "lamp", ar: "مصباح", en: "Lamp" }, { id: "shadow", ar: "صورة الظل", en: "Shadow Picture" },
-  { id: "sphere", ar: "كرة", en: "Sphere" }, { id: "cylinder", ar: "أسطوانة", en: "Cylinder" },
-  { id: "heart", ar: "قلب", en: "Heart" }, { id: "cube", ar: "مكعب", en: "Cube" },
-  { id: "star", ar: "نجمة", en: "Star" }, { id: "panel", ar: "لوحة", en: "Panel" },
-];
+const SHAPES = LITHO_SHAPES;
 
 export default function AiImageTo3D() {
   const { t, p, aed } = useLang();
@@ -46,6 +41,11 @@ export default function AiImageTo3D() {
 
   // faces keep one fixed size: WebGL textures can't change size after the first upload (that made the lamp sides black)
   useEffect(() => { setFaces([0, 1, 2, 3].map(() => { const c = document.createElement("canvas"); c.width = c.height = LITHO_TEX; return c; })); }, []);
+  // shape picked on the print page (?shape=heart)
+  useEffect(() => {
+    const q = new URLSearchParams(location.search).get("shape");
+    if (q && SHAPES.some((x) => x.id === q)) setShape(q as LithoShape); // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
   // photo sent from the print / scan page
   useEffect(() => {
     const url = takeLithophanePhoto(); if (!url) return;
