@@ -507,7 +507,7 @@ function AIProcessing({ frames, onDone, onFail }: { frames: Blob[]; onDone: (m: 
         .then((r) => onDone({ geo: toGeometry(r.mesh), name: "ai-scan.stl", stl: r.stl, report: r.report, ai: true }))
         .catch((e: Error) => onFail(e.message === "daily_limit"
           ? t("وصلت للحد اليومي للمعاينات المجانية. جرّب بكرة أو راسلنا على واتساب.", "You reached today's free preview limit. Try tomorrow or message us on WhatsApp.")
-          : t("ما قدرنا نعمل مجسم من الصورة. جرّب صورة أوضح: الغرض بالنص، خلفية بسيطة، إضاءة جيدة.", "We couldn't build a model from that photo. Try a clearer one: object centred, plain background, good light.")));
+          : t("ما قدرنا نعمل مجسم من الصورة. جرّب صورة أوضح: الغرض بالنص، خلفية بسيطة، إضاءة جيدة.", "We couldn't build a model from that photo. Try a clearer one: object centred, plain background, good light.") + ` (${e.message})`));
     }
     return () => clearInterval(iv);
   }, [frames, onDone, onFail, t]);

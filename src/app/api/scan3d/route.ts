@@ -27,6 +27,18 @@ function ready() {
 }
 
 export async function POST(req: Request) {
+  try { return await post(req); } catch (e) { return failed(e); }
+}
+
+function failed(e: unknown) {
+  // pass fal's reason through (e.g. no balance, bad key) so the page can show it
+  const err = e as { message?: string; status?: number; body?: { detail?: unknown } };
+  const detail = typeof err.body?.detail === "string" ? err.body.detail : JSON.stringify(err.body?.detail ?? err.message ?? "unknown").slice(0, 300);
+  console.error("scan3d", err.status, detail);
+  return Response.json({ error: "fal_error", status: err.status, detail }, { status: 502 });
+}
+
+async function post(req: Request) {
   if (!ready()) return Response.json({ error: "not_configured" }, { status: 501 });
   const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "local";
   if (!allow(ip)) return Response.json({ error: "daily_limit" }, { status: 429 });
@@ -49,6 +61,10 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  try { return await get(req); } catch (e) { return failed(e); }
+}
+
+async function get(req: Request) {
   const q = new URL(req.url).searchParams;
   if (q.has("ping")) return Response.json({ ready: !!process.env.FAL_KEY });
   if (!ready()) return Response.json({ error: "not_configured" }, { status: 501 });

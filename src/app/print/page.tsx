@@ -143,7 +143,7 @@ function PhotoTo3D({ file, onModel }: { file: File; onModel: (m: { geo: THREE.Bu
     } catch (e) {
       setErr((e as Error).message === "daily_limit"
         ? t("وصلت للحد اليومي للتحويلات المجانية. جرّب بكرة أو راسلنا على واتساب.", "You reached today's free conversions. Try tomorrow or message us on WhatsApp.")
-        : t("ما قدرنا نحوّل الصورة. جرّب صورة أوضح: الغرض بالنص، خلفية بسيطة، إضاءة جيدة.", "We couldn't convert that photo. Try a clearer one: object centred, plain background, good light."));
+        : t("ما قدرنا نحوّل الصورة. جرّب صورة أوضح: الغرض بالنص، خلفية بسيطة، إضاءة جيدة.", "We couldn't convert that photo. Try a clearer one: object centred, plain background, good light.") + ` (${(e as Error).message})`);
     }
     setBusy(null);
   }

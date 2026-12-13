@@ -81,7 +81,7 @@ export async function photosTo3D(files: Blob[], onStatus: (s: AIStatus) => void)
   onStatus({ phase: "upload" });
   const fd = new FormData(); fd.append("front", front, "front.jpg"); if (back) fd.append("back", back, "back.jpg");
   const sub = await fetch("/api/scan3d", { method: "POST", body: fd });
-  if (!sub.ok) throw new Error((await sub.json().catch(() => ({}))).error || "submit_failed");
+  if (!sub.ok) { const j = await sub.json().catch(() => ({})); throw new Error(j.detail ? `${j.error}: ${j.detail}` : j.error || `submit_failed ${sub.status}`); }
   const { id } = await sub.json();
   const started = Date.now();
   let url = "";
@@ -93,10 +93,12 @@ export async function photosTo3D(files: Blob[], onStatus: (s: AIStatus) => void)
     if (s.status === "COMPLETED" && s.url) url = s.url;
     else if (s.status === "IN_QUEUE") onStatus({ phase: "queue", position: s.position });
     else if (s.status === "IN_PROGRESS") onStatus({ phase: "build" });
-    else if (!r.ok) throw new Error(s.error || "failed");
+    else if (!r.ok) throw new Error(s.detail ? `${s.error}: ${s.detail}` : s.error || `failed ${r.status}`);
   }
   onStatus({ phase: "download" });
-  const glb = await (await fetch(url)).arrayBuffer();
+  const gr = await fetch(url).catch(() => null);
+  if (!gr || !gr.ok) throw new Error(`download_failed ${gr?.status ?? ""}`);
+  const glb = await gr.arrayBuffer();
   onStatus({ phase: "repair" });
   const raw = fitTo(await readGLB(glb), DEFAULT_SIZE_MM);
   const done = await processMesh(raw, glb.byteLength / 1048576);
