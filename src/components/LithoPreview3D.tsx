@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { lithoShapeGeometry, LITHO, LITHO_K } from "@/lib/lithophane";
+import { LITHO, LITHO_K } from "@/lib/lithophane";
+import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
@@ -44,9 +45,9 @@ export function LithoPreview3D({ shape, srcs, boost, lit, className = "" }:
 
   useEffect(() => {
     if (!srcs.length) return;
-    let alive = true;
-    lithoShapeGeometry(shape, srcs, boost, -1, "preview").then((g) => { if (alive) setGeo(g); });
-    return () => { alive = false; };
+    const ac = new AbortController();
+    lithoShapeGeometryAsync(shape, srcs, boost, -1, "preview", ac.signal).then(setGeo).catch(() => {});
+    return () => ac.abort();
   }, [shape, srcs, boost]);
 
   useEffect(() => {
@@ -69,7 +70,7 @@ export function LithoPreview3D({ shape, srcs, boost, lit, className = "" }:
     // model is Z-up in mm: turn to Y-up, centre, scale to ~2 units
     const g = geo.clone(); g.rotateX(-Math.PI / 2); g.computeBoundingBox();
     const bb = g.boundingBox!, c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
-    const k = 2 / Math.max(sz.x, sz.y, sz.z); g.translate(-c.x, -c.y, -c.z); g.scale(k, k, k); g.computeVertexNormals();
+    const k = 2 / Math.max(sz.x, sz.y, sz.z); g.translate(-c.x, -c.y, -c.z); g.scale(k, k, k); // normals already rotate with the mesh
     const mesh = new THREE.Mesh(g, mat);
     const grp = new THREE.Group(); grp.add(mesh);
     if (shape === "lamp" || shape === "cube" || shape === "cylinder" || shape === "sphere") {

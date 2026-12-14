@@ -6,7 +6,8 @@ import { go } from "@/components/PreviewNav";
 import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog } from "@/lib/catalog";
-import { LITHO, LITHO_TEX, LITHO_SIZE, LITHO_RES, loadImage, renderLitho, sampleImage, lithoShapeGeometry } from "@/lib/lithophane";
+import { LITHO, LITHO_TEX, LITHO_SIZE, LITHO_RES, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
+import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
 import type * as THREE from "three";
@@ -70,8 +71,9 @@ export default function AiImageTo3D() {
     let alive = true;
     const srcs = previewSrcs;
     setPanel(null); // eslint-disable-line react-hooks/set-state-in-effect
-    lithoShapeGeometry(shape, srcs, boost, side).then((g) => { if (alive) setPanel(g); });
-    return () => { alive = false; };
+    const ac = new AbortController();
+    lithoShapeGeometryAsync(shape, srcs, boost, side, "print", ac.signal).then((g) => { if (alive) setPanel(g); }).catch(() => {});
+    return () => { alive = false; ac.abort(); };
   }, [view, side, previewSrcs, boost, shape]);
 
   const slots = shape === "lamp" ? 4 : 1;

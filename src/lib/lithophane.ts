@@ -163,8 +163,9 @@ const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1
  */
 function brightnessRect(src: CanvasImageSource | null, boost: boolean, aspect: number, widthMM: number) {
   const W = Math.max(32, Math.min(1400, Math.round(widthMM / 0.2))), H = Math.max(32, Math.round(W / aspect));
-  const c = document.createElement("canvas"); c.width = W; c.height = H;
-  const x = c.getContext("2d", { willReadFrequently: true })!;
+  // works on the page and inside the background worker (no document there)
+  const c: HTMLCanvasElement | OffscreenCanvas = typeof document !== "undefined" ? Object.assign(document.createElement("canvas"), { width: W, height: H }) : new OffscreenCanvas(W, H);
+  const x = c.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D;
   x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
   x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
   if (src) {
@@ -413,3 +414,4 @@ export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSour
   g.computeVertexNormals();
   return g;
 }
+
