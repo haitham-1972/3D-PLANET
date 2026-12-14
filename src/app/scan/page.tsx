@@ -17,6 +17,7 @@ import { PrintQuote } from "@/components/PrintQuote";
 import Link from "next/link";
 import { processUpload, toGeometry, type MeshReport } from "@/lib/meshtools";
 import { MeshReportCard } from "@/components/MeshReportCard";
+import { LithoSide } from "@/components/LithoSide";
 import { whatsappLink } from "@/lib/config";
 
 async function askMotionPermission() {
@@ -26,7 +27,7 @@ async function askMotionPermission() {
 
 type Stage = "intro" | "capture" | "processing" | "result" | "model" | "few" | "ai";
 const MIN_PHOTOS = 20; // photogrammetry needs many overlapping views
-type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport; ai?: boolean };
+type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport; ai?: boolean; photo?: Blob };
 const isMediaFile = (f: File) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|mp4|mov|webm)$/i.test(f.name);
 const BINS = 36; // 10° each
 
@@ -66,9 +67,9 @@ export default function ScanPage() {
         {err && <p className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 font-bold text-amber-200">{err}</p>}
         {stage === "intro" && <Intro onStart={() => { askMotionPermission(); setStage("capture"); }} onFiles={onFiles} />}
         {stage === "few" && <PhotosReady files={frames as File[]} ai={ai} onConvert={() => setStage("ai")} onDemo={() => setStage("processing")} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("intro")} onFiles={onFiles} />}
-        {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setStage("intro"); }} />}
+        {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setFrames([]); setStage("intro"); }} />}
         {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage(ai === "ready" ? "ai" : "processing"); }} />}
-        {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel(m); setStage("model"); }} onFail={(e) => { setErr(e); setStage("intro"); }} />}
+        {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel({ ...m, photo: frames.find((f) => !f.type.startsWith("video/")) }); setStage("model"); }} onFail={(e) => { setErr(e); setStage("intro"); }} />}
         {stage === "processing" && (model === null && frames.length ? <Processing frames={frames} onDone={(r) => { setResult(r); setStage("result"); }} /> : <div className="grid place-items-center rounded-3xl border border-line bg-card p-10 font-black"><span className="h-8 w-8 animate-spin rounded-full border-4 border-cyan border-t-transparent" /><span className="mt-3">{t("جاري معالجة الملف…", "Processing your file…")}</span></div>)}
         {stage === "result" && result && <Result result={result} onRescan={() => { setResult(null); setFrames([]); setStage("capture"); }} />}
       </div>
@@ -479,7 +480,10 @@ function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => vo
     <div>
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-xl font-black">{t("ملفك جاهز للطباعة", "Your file is ready to print")}</h2>
-        <button className="btn btn-ghost !min-h-10 text-sm" onClick={onAnother}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-ghost !min-h-10 text-sm" onClick={onAnother}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
+          <button className="btn btn-ghost !min-h-10 text-sm text-red-300 hover:bg-red-500/15" onClick={onAnother}><Icon name="trash" className="h-4 w-4" />{t("احذف", "Delete")}</button>
+        </div>
       </div>
       {model.ai && (
         <div className="mb-4 flex gap-3 rounded-2xl border border-cyan/40 bg-cyan/10 p-4 text-sm">
@@ -488,7 +492,7 @@ function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => vo
         </div>
       )}
       <MeshReportCard report={model.report} onDownload={() => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
-      <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} />
+      <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} side={<LithoSide photo={model.photo} />} />
       {added && <p className="mt-3 font-bold text-emerald-300">{t("انضاف للسلة ✓", "Added to cart ✓")} <Link href="/cart" className="underline">{t("روح للسلة", "Go to cart")}</Link></p>}
     </div>
   );

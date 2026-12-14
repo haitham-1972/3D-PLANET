@@ -15,7 +15,7 @@ import { Icon } from "@/components/Icon";
 import { processUpload, toGeometry, PROCESS_STEPS, MAX_MB, type MeshReport } from "@/lib/meshtools";
 import { MeshReportCard } from "@/components/MeshReportCard";
 import { download } from "@/lib/scan";
-import { LITHO_SHAPES, type LithoShape } from "@/components/LithoPreview3D";
+import { LithoSide } from "@/components/LithoSide";
 
 const MAX_UPLOAD_MB = 500;
 
@@ -37,6 +37,8 @@ export default function PrintPage() {
   const [step, setStep] = useState(-1);
   const [uploadId, setUploadId] = useState(0);
   const current = useRef(0);
+
+  function clear() { current.current++; setModel(null); setErr(""); setAdded(false); setBusy(false); setStep(-1); }
 
   async function onFile(f?: File) {
     if (!f) return;
@@ -92,9 +94,12 @@ export default function PrintPage() {
           <>
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-xl font-black">{t("السعر الفوري", "Instant price")}</h2>
-              <label className="btn btn-ghost !min-h-10 cursor-pointer text-sm"><Icon name="upload" className="h-4 w-4" />{t("ارفع صورة أو ملف تاني", "Upload another photo or file")}
-                <input type="file" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
-              </label>
+              <div className="flex flex-wrap gap-2">
+                <label className="btn btn-ghost !min-h-10 cursor-pointer text-sm"><Icon name="upload" className="h-4 w-4" />{t("ارفع صورة أو ملف تاني", "Upload another photo or file")}
+                  <input type="file" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+                </label>
+                <button onClick={clear} className="btn btn-ghost !min-h-10 text-sm text-red-300 hover:bg-red-500/15"><Icon name="trash" className="h-4 w-4" />{t("احذف", "Delete")}</button>
+              </div>
             </div>
             <MeshReportCard report={model.report} onDownload={() => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
             <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} side={<LithoSide key={uploadId} photo={model.photo} />} />
@@ -103,7 +108,7 @@ export default function PrintPage() {
         )}
         {err && <p className="mt-3 font-bold text-amber-300">{err}</p>}
         {model && "manual" in model && model.manual === "photo" && model.file && (
-          <PhotoTo3D key={`${model.file.name}-${model.file.size}-${model.file.lastModified}-${uploadId}`} file={model.file} onModel={(m) => { if (uploadId === current.current) setModel({ ...m, photo: model.file }); }} />
+          <PhotoTo3D key={`${model.file.name}-${model.file.size}-${model.file.lastModified}-${uploadId}`} file={model.file} onDelete={clear} onModel={(m) => { if (uploadId === current.current) setModel({ ...m, photo: model.file }); }} />
         )}
         {model && "manual" in model && model.manual === "step" && (
           <div className="mt-4 rounded-3xl border border-line bg-card p-5">
@@ -134,7 +139,7 @@ export default function PrintPage() {
   );
 }
 /** A photo was uploaded: turn it into a 3D model with AI, or into a lithophane. */
-function PhotoTo3D({ file, onModel }: { file: File; onModel: (m: { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport }) => void }) {
+function PhotoTo3D({ file, onModel, onDelete }: { file: File; onDelete: () => void; onModel: (m: { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport }) => void }) {
   const { t } = useLang();
   const router = useRouter();
   const ai = useAIReady();
@@ -165,6 +170,7 @@ function PhotoTo3D({ file, onModel }: { file: File; onModel: (m: { geo: THREE.Bu
           <b className="text-lg">{t("صورتك وصلت", "Your photo is here")}</b>
           <p className="text-sm text-muted">{t("شو بدك نعمل فيها؟", "What would you like to make from it?")}</p>
         </div>
+        <button onClick={onDelete} disabled={!!busy} className="btn btn-ghost !min-h-10 text-sm text-red-300 hover:bg-red-500/15 disabled:opacity-50"><Icon name="trash" className="h-4 w-4" />{t("احذف الصورة", "Delete photo")}</button>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <button onClick={convert} disabled={ai !== "ready" || !!busy} className="btn btn-primary text-lg disabled:opacity-50">
@@ -179,56 +185,6 @@ function PhotoTo3D({ file, onModel }: { file: File; onModel: (m: { geo: THREE.Bu
       {ai === "off" && <p className="mt-3 text-sm text-amber-200">{t("التحويل لمجسم 3D مش مفعّل على هذا الموقع بعد. الليثوفين شغّال.", "3D conversion is not switched on for this site yet. Lithophane works.")}</p>}
       {err && <p className="mt-3 text-sm font-bold text-amber-200">{err}</p>}
       <a className="mt-3 inline-block text-sm text-muted underline" target="_blank" rel="noreferrer" href={whatsappLink(t("مرحبا، عندي صورة وبدي تصمموا منها مجسم 3D", "Hi, I have a photo and want you to design a 3D model from it"))}>{t("أو نصمملك المجسم يدوياً على واتساب", "Or we design it by hand on WhatsApp")}</a>
-    </div>
-  );
-}
-
-/** Side column next to the model: lithophane options and shapes. */
-function LithoSide({ photo }: { photo?: File }) {
-  const { t, p, aed } = useLang();
-  const { settings } = useCatalog();
-  const router = useRouter();
-  const [shape, setShape] = useState<LithoShape>("lamp");
-  const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (!photo) return; const u = URL.createObjectURL(photo); setUrl(u); return () => URL.revokeObjectURL(u); }, [photo]); // eslint-disable-line react-hooks/set-state-in-effect
-  async function open() {
-    setBusy(true);
-    if (photo) await sendToLithophane(photo);
-    go(`/ai-image-to-3d?shape=${shape}`, router.push);
-  }
-  return (
-    <div className="rounded-3xl border border-violet/40 bg-card p-5">
-      <div className="flex items-center gap-3">
-        {url ? <img src={url} alt="" className="h-16 w-16 rounded-2xl object-cover" /> /* eslint-disable-line @next/next/no-img-element */
-          : <span className="grid h-16 w-16 place-items-center rounded-2xl grad"><Icon name="image" className="h-7 w-7 text-white" /></span>}
-        <div className="min-w-0">
-          <h3 className="text-lg font-black">{t("ليثوفين مضيء", "Lit lithophane")}</h3>
-          <p className="text-sm text-muted">{photo ? t("نفس صورتك، بتبين لما يضوي عليها النور", "Your same photo, revealed when light shines through") : t("ارفع صورة بالخطوة الجاية", "Upload a photo in the next step")}</p>
-        </div>
-      </div>
-      <label className="mb-2 mt-5 block font-bold">{t("اختار الشكل", "Choose a shape")}</label>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
-        {LITHO_SHAPES.map((s) => (
-          <button key={s.id} onClick={() => setShape(s.id)}
-            className={`min-h-12 rounded-xl border px-1 py-2 text-sm font-bold ${shape === s.id ? "border-violet bg-violet/20" : "border-line bg-white/5 text-muted"}`}>{p(s)}</button>
-        ))}
-      </div>
-      <ul className="mt-4 space-y-1 text-sm text-muted">
-        <li>• {shape === "lamp" ? t("مكعب 4 جوانب × 80 مم، كل جانب صورة", "Cube, 4 sides × 80 mm, a photo on each side") : t("صورة وحدة على الشكل", "One photo on the shape")}</li>
-        <li>• {t("معاينة مضاءة قبل الدفع", "Lit preview before you pay")}</li>
-        <li>• {t("جودة 0.12 مم", "0.12 mm quality")}</li>
-      </ul>
-      <div className="mt-4 flex items-end justify-between border-t border-line pt-4">
-        <div>
-          <div className="text-sm text-muted">{t("السعر شامل الضريبة", "Price incl. VAT")}</div>
-          <div className="text-2xl font-black">{aed(settings.services.lithophane)}</div>
-        </div>
-        <button onClick={open} disabled={busy} className="btn btn-primary">
-          {busy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <Icon name="image" />}
-          {t("صمّم الليثوفين", "Design the lithophane")}
-        </button>
-      </div>
     </div>
   );
 }
