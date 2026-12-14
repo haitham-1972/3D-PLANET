@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { lithoShapeGeometry } from "@/lib/lithophane";
+import { lithoShapeGeometry, LITHO, LITHO_K } from "@/lib/lithophane";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
@@ -27,8 +27,8 @@ void main() {
   vec3 n = normalize(vN);
   float d = max(dot(n, normalize(vec3(0.35, 0.55, 0.75))), 0.0);
   vec3 plastic = vec3(0.93, 0.91, 0.86) * (0.32 + 0.68 * d);
-  float T = exp(-1.75 * (vT - 0.8));
-  vec3 glow = vec3(1.0, 0.80, 0.52) * T * 1.2;
+  float T = exp(-${LITHO_K.toFixed(3)} * (vT - ${LITHO.thinnest.toFixed(3)})); // same Beer–Lambert law as the print
+  vec3 glow = vec3(1.0, 0.80, 0.52) * pow(T, 1.0 / 2.2) * 1.08;           // linear light -> screen
   gl_FragColor = vec4(mix(plastic, glow + plastic * 0.06, lit), 1.0);
 }`;
 
@@ -45,7 +45,7 @@ export function LithoPreview3D({ shape, srcs, boost, lit, className = "" }:
   useEffect(() => {
     if (!srcs.length) return;
     let alive = true;
-    lithoShapeGeometry(shape, srcs, boost, -1).then((g) => { if (alive) setGeo(g); });
+    lithoShapeGeometry(shape, srcs, boost, -1, "preview").then((g) => { if (alive) setGeo(g); });
     return () => { alive = false; };
   }, [shape, srcs, boost]);
 

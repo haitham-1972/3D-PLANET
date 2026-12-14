@@ -6,7 +6,7 @@ import { go } from "@/components/PreviewNav";
 import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog } from "@/lib/catalog";
-import { LITHO, LITHO_TEX, LITHO_SIZE, loadImage, renderLitho, sampleImage, lithoShapeGeometry } from "@/lib/lithophane";
+import { LITHO, LITHO_TEX, LITHO_SIZE, LITHO_RES, loadImage, renderLitho, sampleImage, lithoShapeGeometry } from "@/lib/lithophane";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
 import type * as THREE from "three";
@@ -129,7 +129,7 @@ export default function AiImageTo3D() {
               {view === "lit"
                 ? <><span className="font-bold">{t("هيك بيطلع مع الضو من الخلف", "How it looks lit from behind")}</span><span className="text-muted">{t("اسحب للتدوير", "Drag to rotate")}</span></>
                 : <>
-                    <span className="text-muted">{p(LITHO_SIZE[shape])} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
+                    <span className="text-muted">{p(LITHO_SIZE[shape])} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm · {t("دقة", "detail")} {shape === "cylinder" || shape === "sphere" ? LITHO_RES.curved : shape === "cube" ? 0.42 : LITHO_RES.flat} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
                     {panel && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => download(stlBlob(panel), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${side + 1}` : ""}.stl`)}><Icon name="download" className="h-4 w-4" />STL</button>}
                   </>}
             </div>

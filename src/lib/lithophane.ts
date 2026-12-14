@@ -114,9 +114,10 @@ export function renderLitho(src: CanvasImageSource | null, lit: number, boost: b
   for (let j = 0; j < L.length; j++) {
     let v = boost ? (L[j] - lo) / range : L[j] / 255;
     if (boost) v = v < 0.5 ? 2 * v * v : 1 - 2 * (1 - v) * (1 - v); // S-curve
-    const thick = LITHO.thinnest + (1 - v) * (LITHO.thickest - LITHO.thinnest);
-    const trans = Math.exp(-1.25 * (thick - LITHO.thinnest));        // 1 at thinnest
-    const litV = trans;                                               // light through
+    const tMin = Math.exp(-1.6 * (LITHO.thickest - LITHO.thinnest));  // same Beer–Lambert mapping as the printed model
+    const trans = tMin + v ** 2.2 * (1 - tMin);
+    const thick = LITHO.thinnest - Math.log(trans) / 1.6;
+    const litV = trans ** (1 / 2.2);                                  // light through, on screen
     const unlit = 0.86 - (thick - LITHO.thinnest) * 0.03;             // pale plastic
     const val = unlit * (1 - lit) + litV * lit;
     const i = j * 4;
@@ -133,6 +134,13 @@ export function renderLitho(src: CanvasImageSource | null, lit: number, boost: b
 /* ------------------------------------------------------------------ */
 
 export type LithoKind = "lamp" | "shadow" | "sphere" | "cylinder" | "heart" | "cube" | "star" | "panel";
+export type LithoQuality = "print" | "preview";
+
+/** Light lost per mm of white PLA (Beer–Lambert). The preview shader uses the same number. */
+export const LITHO_K = 1.6;
+/** Distance between surface points (mm). 0.25 mm ≈ half a 0.4 mm nozzle: finest detail the printer can show. */
+export const LITHO_RES = { flat: 0.25, curved: 0.35 };
+const PREVIEW_RES = { flat: 0.5, curved: 0.6 };
 
 /** Size shown to the customer for each shape (mm). */
 export const LITHO_SIZE: Record<LithoKind, { ar: string; en: string }> = {
@@ -146,12 +154,19 @@ export const LITHO_SIZE: Record<LithoKind, { ar: string; en: string }> = {
   sphere: { ar: "كرة قطر 90 مم", en: "Sphere Ø90 mm" },
 };
 
-/** Brightness 0..1, cover-cropped to an aspect ratio (w/h). Row 0 is the top of the photo. */
-function brightnessRect(src: CanvasImageSource | null, boost: boolean, aspect: number, W = 320) {
-  const H = Math.max(16, Math.round(W / aspect));
+const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+
+/**
+ * Light the print should let through (linear 0..1) for each point of the photo,
+ * cover-cropped to `aspect` (w/h), one pixel per 0.2 mm. Bilinear sampling, v = 1 is the top.
+ * Boost: stretch the 1%–99% range and add a gentle S-curve (in perceptual space).
+ */
+function brightnessRect(src: CanvasImageSource | null, boost: boolean, aspect: number, widthMM: number) {
+  const W = Math.max(32, Math.min(1400, Math.round(widthMM / 0.2))), H = Math.max(32, Math.round(W / aspect));
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const x = c.getContext("2d", { willReadFrequently: true })!;
   x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
   if (src) {
     const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width;
     const h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
@@ -159,47 +174,100 @@ function brightnessRect(src: CanvasImageSource | null, boost: boolean, aspect: n
     x.drawImage(src, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, W, H);
   }
   const d = x.getImageData(0, 0, W, H).data;
-  const L = new Float32Array(W * H); let lo = 255, hi = 0;
-  for (let i = 0, j = 0; i < d.length; i += 4, j++) { const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; L[j] = l; if (l < lo) lo = l; if (l > hi) hi = l; }
-  const range = Math.max(1, hi - lo);
-  for (let j = 0; j < L.length; j++) {
-    let v = boost ? (L[j] - lo) / range : L[j] / 255;
-    if (boost) v = v < 0.5 ? 2 * v * v : 1 - 2 * (1 - v) * (1 - v);
-    L[j] = v;
+  const P = new Float32Array(W * H); // perceptual luma 0..1
+  const hist = new Uint32Array(256);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+    const y = srgbToLinear(d[i] / 255) * 0.2126 + srgbToLinear(d[i + 1] / 255) * 0.7152 + srgbToLinear(d[i + 2] / 255) * 0.0722;
+    const pv = y ** (1 / 2.2); P[j] = pv; hist[Math.min(255, Math.floor(pv * 256))]++;
   }
-  return (u: number, v: number) => L[Math.min(H - 1, Math.max(0, Math.floor((1 - v) * H))) * W + Math.min(W - 1, Math.max(0, Math.floor(u * W)))];
+  let lo = 0, hi = 1;
+  if (boost) {
+    const n = P.length; let acc = 0;
+    for (let b = 0; b < 256; b++) { acc += hist[b]; if (acc >= n * 0.01) { lo = b / 255; break; } }
+    acc = 0;
+    for (let b = 255; b >= 0; b--) { acc += hist[b]; if (acc >= n * 0.01) { hi = (b + 1) / 255; break; } }
+    if (hi - lo < 0.1) { lo = 0; hi = 1; }
+  }
+  const L = new Float32Array(W * H);
+  for (let j = 0; j < L.length; j++) {
+    let v = Math.min(1, Math.max(0, (P[j] - lo) / (hi - lo)));
+    if (boost) v = v + 0.35 * (v - (v < 0.5 ? 2 * v * v : 1 - 2 * (1 - v) * (1 - v))) * -1; // 35 % S-curve
+    L[j] = Math.min(1, Math.max(0, v)) ** 2.2; // back to linear light
+  }
+  return (u: number, v: number) => {
+    const fx = Math.min(W - 1, Math.max(0, u * W - 0.5)), fy = Math.min(H - 1, Math.max(0, (1 - v) * H - 0.5));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(H - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+    return (L[y0 * W + x0] * (1 - ax) + L[y0 * W + x1] * ax) * (1 - ay) + (L[y1 * W + x0] * (1 - ax) + L[y1 * W + x1] * ax) * ay;
+  };
 }
-const thick = (b: number) => LITHO.thinnest + (1 - b) * (LITHO.thickest - LITHO.thinnest);
+/** Beer–Lambert: thickness that lets through `b` (linear 0..1) of the light, between thinnest and thickest. */
+const T_MIN = Math.exp(-LITHO_K * (LITHO.thickest - LITHO.thinnest));
+const thick = (b: number) => LITHO.thinnest - Math.log(T_MIN + Math.min(1, Math.max(0, b)) * (1 - T_MIN)) / LITHO_K;
 const RIM_H = LITHO.thickest + 1;
 
+/** n equal steps from a to b (b included, a left out unless `first`). */
+const span = (a: number, b: number, n: number, first = false) => { const o: number[] = first ? [a] : []; n = Math.max(1, Math.round(n)); for (let k = 1; k <= n; k++) o.push(a + ((b - a) * k) / n); return o; };
+
 type V3 = [number, number, number];
+type Inner = { kind: "cap" } | { kind: "rows"; rows: number[] };
+type XY = { x: number; y: number };
+type ShapeUtilsT = { triangulateShape: (c: XY[], h: XY[][]) => number[][]; v2: (x: number, y: number) => XY };
 /**
- * A closed solid sheet over a (Nu × Nv) grid: inner surface `base`, outer surface
- * base + normal × thickness, side walls wherever a used cell meets an unused one.
- * `wrap` joins the u ends (cylinder / sphere). Returns indexed positions.
+ * A closed solid sheet. Grid columns `us` (wrap: joined end to start) × rows `vs`.
+ * Inner surface = base, outer = base + normal × thickness, walls where a used cell meets an unused one.
+ * Inner side: "cap" = flat back triangulated from the outline (flat shapes), "rows" = only the listed rows (curved).
+ * Each vertex carries its thickness (`th`) for the lit preview.
  */
-function sheet(Nu: number, Nv: number, wrap: boolean, base: (i: number, j: number) => { p: V3; n: V3 }, t: (i: number, j: number) => number, used: (i: number, j: number) => boolean) {
-  const cols = wrap ? Nu : Nu + 1, rows = Nv + 1;
-  const vid = (i: number, j: number) => (wrap ? ((i % Nu) + Nu) % Nu : i) + j * cols;
+function sheet(us: number[], vs: number[], wrap: boolean, base: (i: number, j: number) => { p: V3; n: V3 }, t: (i: number, j: number) => number,
+  used: (i: number, j: number) => boolean, inner: Inner, SU: ShapeUtilsT) {
+  const cols = us.length, Nu = wrap ? cols : cols - 1, Nv = vs.length - 1, rows = vs.length;
+  const vid = (i: number, j: number) => (wrap ? ((i % cols) + cols) % cols : i) + j * cols;
   const nv = cols * rows;
-  const pos = new Float32Array(nv * 2 * 3), th = new Float32Array(nv * 2);
+  const pos = new Float32Array(nv * 2 * 3), th = new Float32Array(nv * 2), H = new Float32Array(nv);
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const { p, n } = base(i, j); const k = vid(i, j), h = t(i, j);
-    pos.set(p, k * 3); th[k] = th[nv + k] = h;
+    H[k] = h; pos.set(p, k * 3); th[k] = th[nv + k] = h;
     pos.set([p[0] + n[0] * h, p[1] + n[1] * h, p[2] + n[2] * h], (nv + k) * 3);
   }
   const idx: number[] = [];
   const inn = (i: number, j: number) => vid(i, j), out = (i: number, j: number) => nv + vid(i, j);
   const isUsed = (i: number, j: number) => { if (j < 0 || j >= Nv) return false; if (wrap) i = ((i % Nu) + Nu) % Nu; else if (i < 0 || i >= Nu) return false; return used(i, j); };
-  const wall = (i1: number, j1: number, i2: number, j2: number) => idx.push(inn(i1, j1), inn(i2, j2), out(i2, j2), inn(i1, j1), out(i2, j2), out(i1, j1));
+  const edges = new Map<number, number>(); // inner outline, for the flat back
+  const wall = (i1: number, j1: number, i2: number, j2: number) => {
+    idx.push(inn(i1, j1), inn(i2, j2), out(i2, j2), inn(i1, j1), out(i2, j2), out(i1, j1));
+    edges.set(inn(i1, j1), inn(i2, j2));
+  };
   for (let j = 0; j < Nv; j++) for (let i = 0; i < Nu; i++) {
     if (!used(i, j)) continue;
-    idx.push(out(i, j), out(i + 1, j), out(i + 1, j + 1), out(i, j), out(i + 1, j + 1), out(i, j + 1)); // outer (relief)
-    idx.push(inn(i, j), inn(i + 1, j + 1), inn(i + 1, j), inn(i, j), inn(i, j + 1), inn(i + 1, j + 1)); // inner
+    const a = vid(i, j), b = vid(i + 1, j), c = vid(i + 1, j + 1), d = vid(i, j + 1);
+    // outer relief: split each quad along the diagonal with the smaller height jump (sharper detail)
+    if (Math.abs(H[a] - H[c]) <= Math.abs(H[b] - H[d])) idx.push(nv + a, nv + b, nv + c, nv + a, nv + c, nv + d);
+    else idx.push(nv + a, nv + b, nv + d, nv + b, nv + c, nv + d);
     if (!isUsed(i, j - 1)) wall(i, j, i + 1, j);
     if (!isUsed(i + 1, j)) wall(i + 1, j, i + 1, j + 1);
     if (!isUsed(i, j + 1)) wall(i + 1, j + 1, i, j + 1);
     if (!isUsed(i - 1, j)) wall(i, j + 1, i, j);
+  }
+  if (inner.kind === "rows") {
+    for (let r = 0; r + 1 < inner.rows.length; r++) {
+      const ja = inner.rows[r], jb = inner.rows[r + 1];
+      for (let i = 0; i < Nu; i++) idx.push(inn(i, ja), inn(i + 1, jb), inn(i + 1, ja), inn(i, ja), inn(i, jb), inn(i + 1, jb));
+    }
+  } else {
+    // flat back: follow each outline loop and triangulate it (normals face -Z)
+    const seen = new Set<number>();
+    for (const startV of edges.keys()) {
+      if (seen.has(startV)) continue;
+      const loop: number[] = []; let v = startV;
+      while (!seen.has(v)) { seen.add(v); loop.push(v); const nx = edges.get(v); if (nx === undefined) break; v = nx; }
+      if (loop.length < 3) continue;
+      const pts = loop.map((k) => SU.v2(pos[k * 3], pos[k * 3 + 1]));
+      for (const [a, b, c] of SU.triangulateShape(pts, [])) {
+        const A = pts[a], B = pts[b], C = pts[c];
+        const area = (B.x - A.x) * (C.y - A.y) - (C.x - A.x) * (B.y - A.y);
+        if (area > 0) idx.push(loop[a], loop[c], loop[b]); else idx.push(loop[a], loop[b], loop[c]);
+      }
+    }
   }
   return { pos, idx, th };
 }
@@ -209,10 +277,10 @@ function outline(kind: "heart" | "star"): [number, number][] {
   if (kind === "star") {
     for (let i = 0; i < 10; i++) { const r = i % 2 ? 0.45 : 1, a = (i / 10) * Math.PI * 2 + Math.PI / 2; pts.push([Math.cos(a) * r, Math.sin(a) * r]); }
   } else {
-    for (let k = 0; k < 200; k++) { // classic heart curve, scaled to -1..1
-      const a = (k / 200) * Math.PI * 2;
+    for (let k = 0; k < 400; k++) { // classic heart curve, scaled to -1..1
+      const a = (k / 400) * Math.PI * 2;
       const x = 16 * Math.sin(a) ** 3, y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
-      pts.push([x / 17, (y + 2.5) / 15.5]);
+      pts.push([x / 16, (y + 2.5) / 14.75]);
     }
   }
   return pts;
@@ -226,61 +294,82 @@ function inside(pts: [number, number][], x: number, y: number) {
   return c;
 }
 
-/** Flat lithophane of `size` mm, optional heart / star outline, rim along the edge. Z = thickness. */
-function flatLitho(src: CanvasImageSource | null, boost: boolean, size: number, mask?: "heart" | "star", flipU = false, G = 160) {
-  const img = brightnessRect(src, boost, 1);
-  const step = size / G, rimCells = LITHO.rim / step;
+/** Flat lithophane of `size` mm (heart / star outline optional), rim along the edge, relief on +Z, flat back. */
+function flatLitho(src: CanvasImageSource | null, boost: boolean, size: number, res: number, SU: ShapeUtilsT, mask?: "heart" | "star", flipU = false) {
+  const G = Math.round(size / res), step = size / G, rimCells = LITHO.rim / step, R = G + 1;
+  const img = brightnessRect(src, boost, 1, size);
   const pts = mask ? outline(mask) : null;
-  const ins = new Uint8Array((G + 1) * (G + 1));
-  for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) ins[j * (G + 1) + i] = !pts || inside(pts, (i / G) * 2 - 1, (j / G) * 2 - 1) ? 1 : 0;
-  // distance (in cells) from each grid point to the outside: chamfer transform
-  const D = new Float32Array((G + 1) * (G + 1));
-  for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) { const k = j * (G + 1) + i; D[k] = ins[k] ? Math.min(i, j, G - i, G - j) : 0; }
-  const at = (i: number, j: number) => (i < 0 || j < 0 || i > G || j > G ? 0 : D[j * (G + 1) + i]);
+  // cells inside the outline (cell centre test), then remove corner-only contacts so the outline is one clean loop
+  const cell = new Uint8Array(G * G);
+  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) cell[j * G + i] = !pts || inside(pts, ((i + 0.5) / G) * 2 - 1, ((j + 0.5) / G) * 2 - 1) ? 1 : 0;
+  const C = (i: number, j: number) => (i < 0 || j < 0 || i >= G || j >= G ? 0 : cell[j * G + i]);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let j = 1; j < G; j++) for (let i = 1; i < G; i++) {
+      const a = C(i - 1, j - 1), b = C(i, j - 1), c = C(i - 1, j), d = C(i, j);
+      if (a && d && !b && !c) { cell[j * G + i] = 0; changed = true; } else if (b && c && !a && !d) { cell[j * G + i - 1] = 0; changed = true; }
+    }
+  }
+  // distance (cells) from each grid point to the outside: chamfer transform
+  const D = new Float32Array(R * R);
+  for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) D[j * R + i] = C(i - 1, j - 1) && C(i, j - 1) && C(i - 1, j) && C(i, j) ? 1e9 : 0;
+  const at = (i: number, j: number) => (i < 0 || j < 0 || i > G || j > G ? 0 : D[j * R + i]);
   for (let pass = 0; pass < 2; pass++) {
     const fw = pass === 0;
     for (let jj = 0; jj <= G; jj++) for (let ii = 0; ii <= G; ii++) {
-      const i = fw ? ii : G - ii, j = fw ? jj : G - jj, s = fw ? -1 : 1, k = j * (G + 1) + i;
+      const i = fw ? ii : G - ii, j = fw ? jj : G - jj, s = fw ? -1 : 1, k = j * R + i;
       if (!D[k]) continue;
       D[k] = Math.min(D[k], at(i + s, j) + 1, at(i, j + s) + 1, at(i + s, j + s) + Math.SQRT2, at(i - s, j + s) + Math.SQRT2);
     }
   }
-  return sheet(G, G, false,
-    (i, j) => ({ p: [i * step - size / 2, j * step - size / 2, 0], n: [0, 0, 1] }),
-    (i, j) => (D[j * (G + 1) + i] <= rimCells ? RIM_H : thick(img(flipU ? 1 - i / G : i / G, j / G))),
-    (i, j) => !!(ins[j * (G + 1) + i] && ins[j * (G + 1) + i + 1] && ins[(j + 1) * (G + 1) + i] && ins[(j + 1) * (G + 1) + i + 1]));
+  const us = span(0, 1, G, true);
+  return sheet(us, us, false,
+    (i, j) => ({ p: [us[i] * size - size / 2, us[j] * size - size / 2, 0], n: [0, 0, 1] }),
+    (i, j) => {
+      const dd = D[j * R + i];
+      if (dd <= rimCells) return RIM_H;
+      const tt = thick(img(flipU ? 1 - us[i] : us[i], us[j]));
+      return dd <= rimCells + 1 ? (RIM_H + tt) / 2 : tt; // one-step bevel from rim to picture
+    },
+    (i, j) => !!cell[j * G + i], { kind: "cap" }, SU);
 }
 
-/** Cylinder Ø80 × 100: photo on the front half, top and bottom rims, open inside for the light. */
-function cylinderLitho(src: CanvasImageSource | null, boost: boolean) {
-  const R = 40, H = 100, Nu = 360, Nv = 125, arc = Math.PI; // photo covers 180°
-  const imgH = H - 2 * LITHO.rim, img = brightnessRect(src, boost, (R * arc) / imgH);
-  return sheet(Nu, Nv, true, (i, j) => {
-    const a = (i / Nu) * Math.PI * 2 - Math.PI / 2 - arc / 2; // photo centred facing -Y (the viewer)
-    return { p: [Math.cos(a) * R, Math.sin(a) * R, (j / Nv) * H], n: [Math.cos(a), Math.sin(a), 0] };
+/** Cylinder Ø80 × 100: photo on the front half, rims top and bottom, open inside for the light. */
+function cylinderLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT) {
+  const R = 40, Hh = 100, arc = Math.PI, rim = LITHO.rim, imgH = Hh - 2 * rim;
+  const img = brightnessRect(src, boost, (R * arc) / imgH, R * arc);
+  const fa = arc / (Math.PI * 2);
+  const us = [...span(0, fa, (R * arc) / res, true), ...span(fa, 1, (R * (2 * Math.PI - arc)) / 2)]; us.pop(); // wrap: drop u = 1
+  const vs = [...span(0, rim, 2, true), ...span(rim, Hh - rim, imgH / res), ...span(Hh - rim, Hh, 2)];
+  return sheet(us, vs, true, (i, j) => {
+    const a = us[i] * Math.PI * 2 - Math.PI / 2 - arc / 2; // photo centred facing -Y (the viewer)
+    return { p: [Math.cos(a) * R, Math.sin(a) * R, vs[j]], n: [Math.cos(a), Math.sin(a), 0] };
   }, (i, j) => {
-    const z = (j / Nv) * H; if (z <= LITHO.rim || z >= H - LITHO.rim) return RIM_H;
-    const u = i / Nu / (arc / (Math.PI * 2)); if (u > 1) return LITHO.thickest;
-    return thick(img(u, (z - LITHO.rim) / imgH));
-  }, () => true);
+    const z = vs[j]; if (z <= rim + 1e-6 || z >= Hh - rim - 1e-6) return RIM_H;
+    if (us[i] > fa + 1e-9) return LITHO.thickest;
+    return thick(img(us[i] / fa, (z - rim) / imgH));
+  }, () => true, { kind: "rows", rows: [0, vs.length - 1] }, SU);
 }
 
-/** Sphere Ø90 with a light opening at the bottom; photo on the front. */
-function sphereLitho(src: CanvasImageSource | null, boost: boolean) {
-  const R = 45, Nu = 360, Nv = 150, lat0 = (-50 * Math.PI) / 180, lat1 = (82 * Math.PI) / 180;
-  const ua = (150 * Math.PI) / 180, va0 = (-32 * Math.PI) / 180, va1 = (52 * Math.PI) / 180; // photo window
-  const img = brightnessRect(src, boost, ua / (va1 - va0));
-  const rimLat = LITHO.rim / R;
-  return sheet(Nu, Nv, true, (i, j) => {
-    const a = (i / Nu) * Math.PI * 2 - Math.PI / 2 - ua / 2, f = lat0 + (j / Nv) * (lat1 - lat0);
+/** Sphere Ø90 with a light opening at the bottom; photo window on the front. */
+function sphereLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT) {
+  const R = 45, deg = Math.PI / 180, lat0 = -50 * deg, lat1 = 82 * deg;
+  const ua = 150 * deg, va0 = -32 * deg, va1 = 52 * deg, rimLat = LITHO.rim / R;
+  const img = brightnessRect(src, boost, ua / (va1 - va0), R * ua);
+  const fu = ua / (Math.PI * 2);
+  const us = [...span(0, fu, (R * ua) / res, true), ...span(fu, 1, (R * (2 * Math.PI - ua)) / 2)]; us.pop();
+  const vs = [...span(lat0, lat0 + rimLat, 2, true), ...span(lat0 + rimLat, va0, (R * (va0 - lat0 - rimLat)) / 1.2), ...span(va0, va1, (R * (va1 - va0)) / res),
+    ...span(va1, lat1 - rimLat / 2, (R * (lat1 - rimLat / 2 - va1)) / 1.2), ...span(lat1 - rimLat / 2, lat1, 1)];
+  const innerRows: number[] = []; for (let j = 0; j < vs.length; j += 3) innerRows.push(j); if (innerRows.at(-1) !== vs.length - 1) innerRows.push(vs.length - 1);
+  return sheet(us, vs, true, (i, j) => {
+    const a = us[i] * Math.PI * 2 - Math.PI / 2 - ua / 2, f = vs[j];
     const n: V3 = [Math.cos(f) * Math.cos(a), Math.cos(f) * Math.sin(a), Math.sin(f)];
     return { p: [n[0] * R, n[1] * R, n[2] * R + R], n };
   }, (i, j) => {
-    const f = lat0 + (j / Nv) * (lat1 - lat0); if (f <= lat0 + rimLat || f >= lat1 - rimLat / 2) return RIM_H;
-    const a = (i / Nu) * Math.PI * 2;
-    if (a > ua || f < va0 || f > va1) return LITHO.thickest;
-    return thick(img(a / ua, (f - va0) / (va1 - va0)));
-  }, () => true);
+    const f = vs[j]; if (f <= lat0 + rimLat + 1e-9 || f >= lat1 - rimLat / 2 - 1e-9) return RIM_H;
+    if (us[i] > fu + 1e-9 || f < va0 - 1e-9 || f > va1 + 1e-9) return LITHO.thickest;
+    return thick(img(us[i] / fu, (f - va0) / (va1 - va0)));
+  }, () => true, { kind: "rows", rows: innerRows }, SU);
 }
 
 /**
@@ -288,9 +377,12 @@ function sphereLitho(src: CanvasImageSource | null, boost: boolean) {
  * `srcs` = one photo per side for the lamp; other shapes use the first.
  * Lamp: `side` 0..3 gives that printable panel, -1 the assembled lamp (preview).
  * Every vertex carries `thick` (mm) so the preview can shine light through it.
+ * quality "print" = full detail (0.25 mm flat / 0.35 mm curved); "preview" = lighter mesh for the lit view.
  */
-export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSource | null)[], boost: boolean, side = 0): Promise<import("three").BufferGeometry> {
+export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSource | null)[], boost: boolean, side = 0, quality: LithoQuality = "print"): Promise<import("three").BufferGeometry> {
   const THREE = await import("three");
+  const SU: ShapeUtilsT = { triangulateShape: (c, h) => THREE.ShapeUtils.triangulateShape(c as import("three").Vector2[], h as import("three").Vector2[][]), v2: (x, y) => new THREE.Vector2(x, y) };
+  const res = quality === "print" ? LITHO_RES : PREVIEW_RES;
   const make = ({ pos, idx, th }: { pos: Float32Array; idx: number[]; th: Float32Array }) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("thick", new THREE.BufferAttribute(th, 1)); g.setIndex(idx);
@@ -298,22 +390,23 @@ export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSour
   };
   const first = srcs.find(Boolean) ?? null;
   let g: import("three").BufferGeometry;
-  if (kind === "cylinder") g = make(cylinderLitho(first, boost));
-  else if (kind === "sphere") g = make(sphereLitho(first, boost));
+  if (kind === "cylinder") g = make(cylinderLitho(first, boost, res.curved, SU));
+  else if (kind === "sphere") g = make(sphereLitho(first, boost, res.curved, SU));
   else if (kind === "cube" || (kind === "lamp" && side < 0)) {
     // box of flat panels: relief outside, panels overlap in their rims at the corners
     const { mergeGeometries } = await import("three/examples/jsm/utils/BufferGeometryUtils.js");
     const S = LITHO.side, inset = S / 2 - LITHO.rim, parts: import("three").BufferGeometry[] = [];
+    const r = quality === "print" ? 0.42 : 0.6; // whole cube in one file: 0.42 mm keeps it under 20 MB
     for (let i = 0; i < 4; i++) {
-      const p = make(flatLitho(kind === "lamp" ? (srcs[i] ?? first) : first, boost, S, undefined, false, 120)).toNonIndexed();
+      const p = make(flatLitho(kind === "lamp" ? (srcs[i] ?? first) : first, boost, S, r, SU)).toNonIndexed();
       p.rotateX(Math.PI / 2); p.translate(0, -inset, 0); p.rotateZ((i * Math.PI) / 2); parts.push(p);
     }
-    if (kind === "cube") { const top = make(flatLitho(first, boost, S, undefined, false, 120)).toNonIndexed(); top.translate(0, 0, inset); parts.push(top); }
+    if (kind === "cube") { const top = make(flatLitho(first, boost, S, r, SU)).toNonIndexed(); top.translate(0, 0, inset); parts.push(top); }
     g = mergeGeometries(parts)!; g.translate(0, 0, S / 2);
   } else {
     const size = kind === "shadow" ? 100 : kind === "heart" || kind === "star" ? 90 : LITHO.side;
     const src = kind === "lamp" ? (srcs[side] ?? first) : first;
-    g = make(flatLitho(src, boost, size, kind === "heart" || kind === "star" ? kind : undefined));
+    g = make(flatLitho(src, boost, size, res.flat, SU, kind === "heart" || kind === "star" ? kind : undefined));
     g.rotateX(Math.PI / 2); // stand upright: how flat lithophanes are printed and shown
   }
   g = g.index ? g.toNonIndexed() : g;
