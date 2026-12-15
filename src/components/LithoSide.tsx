@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLang } from "@/lib/i18n";
-import { useCatalog } from "@/lib/catalog";
+import { useCatalog, lithoPrice } from "@/lib/catalog";
 import { sendToLithophane } from "@/lib/scan3d";
 import { go } from "@/components/PreviewNav";
 import { Icon } from "@/components/Icon";
@@ -33,21 +33,25 @@ export function LithoSide({ photo }: { photo?: Blob }) {
         </div>
       </div>
       <label className="mb-2 mt-5 block font-bold">{t("اختار الشكل", "Choose a shape")}</label>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-4 gap-2">
         {LITHO_SHAPES.map((s) => (
           <button key={s.id} onClick={() => setShape(s.id)}
-            className={`min-h-12 rounded-xl border px-1 py-2 text-sm font-bold ${shape === s.id ? "border-violet bg-violet/20" : "border-line bg-white/5 text-muted"}`}>{p(s)}</button>
+            className={`overflow-hidden rounded-xl border text-center text-xs font-bold ${shape === s.id ? "border-violet ring-2 ring-violet" : "border-line text-muted"}`}>
+            <img src={`/litho/${s.id}.webp`} alt="" loading="lazy" className="aspect-square w-full object-cover" /> {/* eslint-disable-line @next/next/no-img-element */}
+            <span className="block py-1">{p(s)}</span>
+          </button>
         ))}
       </div>
       <ul className="mt-4 space-y-1 text-sm text-muted">
-        <li>• {shape === "lamp" ? t("مكعب 4 جوانب × 80 مم، كل جانب صورة", "Cube, 4 sides × 80 mm, a photo on each side") : t("صورة وحدة على الشكل", "One photo on the shape")}</li>
+        <li>• {shape === "lamp" ? t("4 جوانب، كل جانب صورة", "4 sides, a photo on each side") : t("صورة وحدة على الشكل", "One photo on the shape")}</li>
+        <li>• {t("4 قياسات من 10 لـ 20 سم", "4 sizes from 10 to 20 cm")}</li>
         <li>• {t("معاينة مضاءة قبل الدفع", "Lit preview before you pay")}</li>
         <li>• {t("جودة 0.12 مم", "0.12 mm quality")}</li>
       </ul>
       <div className="mt-4 flex items-end justify-between border-t border-line pt-4">
         <div>
           <div className="text-sm text-muted">{t("السعر شامل الضريبة", "Price incl. VAT")}</div>
-          <div className="text-2xl font-black">{aed(settings.services.lithophane)}</div>
+          <div className="text-2xl font-black"><span className="text-base text-muted">{t("من", "from")} </span>{aed(lithoPrice(settings, "s"))}</div>
         </div>
         <button onClick={open} disabled={busy} className="btn btn-primary">
           {busy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <Icon name="image" />}

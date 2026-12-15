@@ -37,7 +37,7 @@ export type Settings = {
   install: Record<InstallId, number>;
   rates: { perHour: number; setup: number; minimum: number; markup: number };
   delivery: { zones: Record<ZoneId, { fee: number; available: boolean }>; freeOver: number };
-  services: { lithophane: number; scanFix: number };
+  services: { lithophane: number; scanFix: number; lithoSizes?: Record<"s" | "m" | "l" | "xl", number> };
 };
 
 const P = (p: Partial<CatalogProduct> & Pick<CatalogProduct, "id" | "name" | "name_ar" | "category" | "price_single">): CatalogProduct =>
@@ -62,7 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   install: Object.fromEntries(installations.map((i) => [i.id, i.price])) as Settings["install"],
   rates: { perHour: RATES.machinePerHour, setup: RATES.setup, minimum: RATES.minimum, markup: RATES.materialMarkup },
   delivery: { zones: Object.fromEntries(deliveryZones.map((z) => [z.id, { fee: z.fee || 50, available: z.available }])) as Settings["delivery"]["zones"], freeOver: FREE_DELIVERY_OVER },
-  services: { lithophane: LITHOPHANE_PRICE, scanFix: SCAN_HOLE_FIX_PRICE },
+  services: { lithophane: LITHOPHANE_PRICE, scanFix: SCAN_HOLE_FIX_PRICE, lithoSizes: { s: LITHOPHANE_PRICE, m: 140, l: 170, xl: 250 } },
 };
 
 const LS_P = "3dp-products-v1", LS_S = "3dp-settings-v1", EVT = "3dp-catalog";
@@ -87,7 +87,7 @@ function mergeSettings(s: Partial<Settings> | null): Settings {
     filaments: { ...d.filaments, ...(s.filaments ?? {}) }, printers: { ...d.printers, ...(s.printers ?? {}) },
     delivery_days: s.delivery_days ?? d.delivery_days, install: { ...d.install, ...(s.install ?? {}) }, rates: { ...d.rates, ...(s.rates ?? {}) },
     delivery: { zones: { ...d.delivery.zones, ...(s.delivery?.zones ?? {}) }, freeOver: s.delivery?.freeOver ?? d.delivery.freeOver },
-    services: { ...d.services, ...(s.services ?? {}) },
+    services: { ...d.services, ...(s.services ?? {}), lithoSizes: { ...d.services.lithoSizes!, ...(s.services?.lithoSizes ?? {}) } },
   };
 }
 
@@ -185,3 +185,6 @@ async function shrink(f: File, max = 700): Promise<string> {
 
 export const pname = (p: CatalogProduct, lang: "ar" | "en") => (lang === "ar" ? p.name_ar || p.name : p.name || p.name_ar);
 export const pdesc = (p: CatalogProduct, lang: "ar" | "en") => (lang === "ar" ? p.description_ar || p.description : p.description || p.description_ar);
+
+/** Lithophane price for a size (from the admin settings). */
+export const lithoPrice = (st: Settings, size: "s" | "m" | "l" | "xl") => st.services.lithoSizes?.[size] ?? st.services.lithophane;

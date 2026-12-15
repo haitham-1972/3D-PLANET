@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { go } from "@/components/PreviewNav";
 import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
-import { useCatalog } from "@/lib/catalog";
-import { LITHO, LITHO_TEX, LITHO_SIZE, LITHO_RES, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
+import { useCatalog, lithoPrice } from "@/lib/catalog";
+import { LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
 import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
@@ -22,7 +22,9 @@ export default function AiImageTo3D() {
   const { t, p, aed } = useLang();
   const { add } = useCart();
   const { settings } = useCatalog();
-  const LITHOPHANE_PRICE = settings.services.lithophane;
+  const [size, setSize] = useState<LithoSizeId>("s");
+  const sizeMM = LITHO_SIZES.find((z) => z.id === size)!.cm * 10;
+  const LITHOPHANE_PRICE = lithoPrice(settings, size);
   const router = useRouter();
   const [sources, setSources] = useState<(CanvasImageSource | null)[]>([null, null, null, null]);
   const [names, setNames] = useState<string[]>(["", "", "", ""]);
@@ -43,8 +45,8 @@ export default function AiImageTo3D() {
     try {
       const sides = shape === "lamp" ? [0, 1, 2, 3] : [0]; // the lamp prints as 4 separate panels
       for (const sd of sides) {
-        const g = await lithoShapeGeometryAsync(shape, previewSrcs, boost, sd, "print");
-        download(stlBlob(g), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${sd + 1}` : ""}.stl`);
+        const g = await lithoShapeGeometryAsync(shape, previewSrcs, boost, sd, "print", sizeMM);
+        download(stlBlob(g), `3dplanet-lithophane-${shape}-${sizeMM / 10}cm${shape === "lamp" ? `-side${sd + 1}` : ""}.stl`);
       }
     } finally { setStlBusy(false); }
   }
@@ -83,9 +85,9 @@ export default function AiImageTo3D() {
     const srcs = previewSrcs;
     setPanel(null); // eslint-disable-line react-hooks/set-state-in-effect
     const ac = new AbortController();
-    lithoShapeGeometryAsync(shape, srcs, boost, side, "print", ac.signal).then((g) => { if (alive) setPanel(g); }).catch(() => {});
+    lithoShapeGeometryAsync(shape, srcs, boost, side, "print", sizeMM, ac.signal).then((g) => { if (alive) setPanel(g); }).catch(() => {});
     return () => { alive = false; ac.abort(); };
-  }, [view, side, previewSrcs, boost, shape]);
+  }, [view, side, previewSrcs, boost, shape, sizeMM]);
 
   const slots = shape === "lamp" ? 4 : 1;
   const filled = sources.slice(0, slots).filter(Boolean).length;
@@ -136,13 +138,13 @@ export default function AiImageTo3D() {
               )}
             </div>
             {view === "lit"
-              ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} boost={boost} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
+              ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} boost={boost} sizeMM={sizeMM} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
               : <ModelViewer geometry={panel} color="#f1ece0" className="h-[340px] sm:h-[460px]" />}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm">
               {view === "lit"
                 ? <><span className="font-bold">{t("هيك بيطلع مع الضو من الخلف", "How it looks lit from behind")}</span><span className="text-muted">{t("اسحب للتدوير", "Drag to rotate")}</span></>
                 : <>
-                    <span className="text-muted">{p(LITHO_SIZE[shape])} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm · {t("دقة", "detail")} {shape === "cylinder" || shape === "sphere" ? LITHO_RES.curved : shape === "cube" ? 0.42 : LITHO_RES.flat} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
+                    <span className="text-muted">{p(lithoDims(shape, sizeMM))} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm · {t("دقة", "detail")} {+lithoRes(shape === "lamp" ? "panel" : shape, sizeMM).toFixed(2)} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
                     {panel && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => download(stlBlob(panel), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${side + 1}` : ""}.stl`)}><Icon name="download" className="h-4 w-4" />STL</button>}
                   </>}
             </div>
@@ -163,16 +165,40 @@ export default function AiImageTo3D() {
           </label>
           {upErr && <p className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
 
-          {/* shape */}
+          {/* shape: picture cards */}
           <div>
-            <h2 className="mb-2 font-black">{t("اختار الشكل", "Choose Shape")}</h2>
-            <div className="grid grid-cols-4 gap-2">
-              {SHAPES.map((s) => (
-                <button key={s.id} onClick={() => setShape(s.id)} className={`min-h-12 rounded-xl border px-1 py-2 text-sm font-bold ${shape === s.id ? "border-violet bg-violet/20" : "border-line bg-white/5 text-muted"}`}>
-                  {t(s.ar, s.en)}
+            <h2 className="mb-2 font-black">{t("1. اختار الشكل", "1. Choose shape")}</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {SHAPES.map((sh) => (
+                <button key={sh.id} onClick={() => setShape(sh.id)}
+                  className={`group overflow-hidden rounded-2xl border text-start transition ${shape === sh.id ? "border-violet ring-2 ring-violet" : "border-line hover:border-violet/60"}`}>
+                  <span className="relative block aspect-square overflow-hidden bg-[#07081a]">
+                    <img src={`/litho/${sh.id}.webp`} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" /> {/* eslint-disable-line @next/next/no-img-element */}
+                    {shape === sh.id && <span className="absolute top-1.5 start-1.5 grid h-6 w-6 place-items-center rounded-full grad"><Icon name="check" className="h-3.5 w-3.5 text-white" /></span>}
+                  </span>
+                  <span className="block px-2 py-1.5">
+                    <b className="block text-sm">{t(sh.ar, sh.en)}</b>
+                    <span className="text-xs text-muted">{t("من", "from")} {aed(lithoPrice(settings, "s"))}</span>
+                  </span>
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* size */}
+          <div>
+            <h2 className="mb-2 font-black">{t("2. اختار القياس", "2. Choose size")}</h2>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {LITHO_SIZES.map((z) => (
+                <button key={z.id} onClick={() => setSize(z.id)}
+                  className={`rounded-xl border px-2 py-2.5 text-center ${size === z.id ? "border-violet bg-violet/20" : "border-line bg-white/5"}`}>
+                  <b className="block">{t(z.ar, z.en)}</b>
+                  <span className="block text-sm text-muted" dir="ltr">{z.cm} cm</span>
+                  <span className="mt-0.5 block font-black text-cyan">{aed(lithoPrice(settings, z.id))}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-sm text-muted">{p(lithoDims(shape, sizeMM))}</p>
           </div>
 
           {/* lamp configurator */}
@@ -234,8 +260,8 @@ export default function AiImageTo3D() {
               <button id="litho-pay" className="btn btn-primary text-lg" disabled={filled === 0}
                 onClick={() => {
                   const shapeName = SHAPES.find((s) => s.id === shape)!;
-                  add({ kind: "lithophane", name: { ar: `ليثوفين: ${shapeName.ar}`, en: `Lithophane: ${shapeName.en}` }, price: LITHOPHANE_PRICE,
-                    details: [{ ar: `${LITHO_SIZE[shape].ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}`, en: `${LITHO_SIZE[shape].en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}` }] });
+                  add({ kind: "lithophane", name: { ar: `ليثوفين ${shapeName.ar} · ${sizeMM / 10} سم`, en: `Lithophane ${shapeName.en} · ${sizeMM / 10} cm` }, price: LITHOPHANE_PRICE,
+                    details: [{ ar: `${lithoDims(shape, sizeMM).ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}`, en: `${lithoDims(shape, sizeMM).en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}` }] });
                   go("/checkout", router.push);
                 }}>
                 <Icon name="lock" />{t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`)}

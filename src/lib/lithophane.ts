@@ -140,19 +140,34 @@ export type LithoQuality = "print" | "preview";
 export const LITHO_K = 1.6;
 /** Distance between surface points (mm). 0.25 mm ≈ half a 0.4 mm nozzle: finest detail the printer can show. */
 export const LITHO_RES = { flat: 0.25, curved: 0.35 };
-const PREVIEW_RES = { flat: 0.5, curved: 0.6 };
 
-/** Size shown to the customer for each shape (mm). */
-export const LITHO_SIZE: Record<LithoKind, { ar: string; en: string }> = {
-  lamp: { ar: "4 جوانب × 80 مم", en: "4 sides × 80 mm" },
-  cube: { ar: "مكعب 80 مم، 5 وجوه", en: "80 mm cube, 5 faces" },
-  panel: { ar: "لوحة 80 × 80 مم", en: "80 × 80 mm panel" },
-  shadow: { ar: "لوحة 100 × 100 مم", en: "100 × 100 mm panel" },
-  heart: { ar: "قلب 90 مم", en: "90 mm heart" },
-  star: { ar: "نجمة 90 مم", en: "90 mm star" },
-  cylinder: { ar: "أسطوانة قطر 80 × ارتفاع 100 مم", en: "Cylinder Ø80 × 100 mm" },
-  sphere: { ar: "كرة قطر 90 مم", en: "Sphere Ø90 mm" },
-};
+/** Sizes the customer can pick (cm). Prices live in the admin settings (services.lithoSizes). */
+export type LithoSizeId = "s" | "m" | "l" | "xl";
+export const LITHO_SIZES: { id: LithoSizeId; cm: number; ar: string; en: string }[] = [
+  { id: "s", cm: 10, ar: "صغير", en: "Small" }, { id: "m", cm: 12.5, ar: "وسط", en: "Medium" },
+  { id: "l", cm: 15, ar: "كبير", en: "Large" }, { id: "xl", cm: 20, ar: "كبير جداً", en: "XL" },
+];
+/** Real dimensions of a shape at a size (S = size in mm). */
+export function lithoDims(kind: LithoKind, S: number): { ar: string; en: string } {
+  const c = (mm: number) => `${+(mm / 10).toFixed(1)}`;
+  switch (kind) {
+    case "lamp": return { ar: `مصباح 4 جوانب، كل جانب ${c(S)} × ${c(S)} سم`, en: `4-sided lamp, each side ${c(S)} × ${c(S)} cm` };
+    case "cube": return { ar: `مكعب ${c(S)} سم، 5 وجوه`, en: `${c(S)} cm cube, 5 faces` };
+    case "cylinder": return { ar: `أسطوانة ارتفاع ${c(S)} سم، قطر ${c(S * 0.8)} سم`, en: `Cylinder ${c(S)} cm tall, Ø${c(S * 0.8)} cm` };
+    case "sphere": return { ar: `كرة قطر ${c(S)} سم`, en: `Sphere Ø${c(S)} cm` };
+    case "heart": return { ar: `قلب ${c(S)} سم`, en: `${c(S)} cm heart` };
+    case "star": return { ar: `نجمة ${c(S)} سم`, en: `${c(S)} cm star` };
+    default: return { ar: `لوحة ${c(S)} × ${c(S)} سم`, en: `${c(S)} × ${c(S)} cm panel` };
+  }
+}
+/** Detail (mm between points) for a shape at size S: finest 0.25 / 0.35 mm, coarser on big pieces so the STL stays under ~20 MB. */
+export function lithoRes(kind: LithoKind, S: number, quality: LithoQuality = "print") {
+  if (quality === "preview") return kind === "cylinder" || kind === "sphere" ? Math.max(0.6, S / 160) : Math.max(0.5, S / (kind === "cube" || kind === "lamp" ? 130 : 200));
+  if (kind === "cylinder") return Math.max(LITHO_RES.curved, Math.sqrt((2 * Math.PI * 0.4 * S * S) / 300000));
+  if (kind === "sphere") return Math.max(LITHO_RES.curved, Math.sqrt((2 * 0.96 * S * S) / 150000));
+  if (kind === "cube") return Math.max(0.44, S * 0.0053);
+  return Math.max(LITHO_RES.flat, Math.sqrt((2 * S * S) / 380000));
+}
 
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 
@@ -335,9 +350,9 @@ function flatLitho(src: CanvasImageSource | null, boost: boolean, size: number, 
     (i, j) => !!cell[j * G + i], { kind: "cap" }, SU);
 }
 
-/** Cylinder Ø80 × 100: photo on the front half, rims top and bottom, open inside for the light. */
-function cylinderLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT) {
-  const R = 40, Hh = 100, arc = Math.PI, rim = LITHO.rim, imgH = Hh - 2 * rim;
+/** Cylinder S tall, Ø0.8·S: photo on the front half, rims top and bottom, open inside for the light. */
+function cylinderLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT, S = 100) {
+  const R = S * 0.4, Hh = S, arc = Math.PI, rim = LITHO.rim, imgH = Hh - 2 * rim;
   const img = brightnessRect(src, boost, (R * arc) / imgH, R * arc);
   const fa = arc / (Math.PI * 2);
   const us = [...span(0, fa, (R * arc) / res, true), ...span(fa, 1, (R * (2 * Math.PI - arc)) / 2)]; us.pop(); // wrap: drop u = 1
@@ -352,9 +367,9 @@ function cylinderLitho(src: CanvasImageSource | null, boost: boolean, res: numbe
   }, () => true, { kind: "rows", rows: [0, vs.length - 1] }, SU);
 }
 
-/** Sphere Ø90 with a light opening at the bottom; photo window on the front. */
-function sphereLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT) {
-  const R = 45, deg = Math.PI / 180, lat0 = -50 * deg, lat1 = 82 * deg;
+/** Sphere ØS with a light opening at the bottom; photo window on the front. */
+function sphereLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT, S = 90) {
+  const R = S / 2, deg = Math.PI / 180, lat0 = -50 * deg, lat1 = 82 * deg;
   const ua = 150 * deg, va0 = -32 * deg, va1 = 52 * deg, rimLat = LITHO.rim / R;
   const img = brightnessRect(src, boost, ua / (va1 - va0), R * ua);
   const fu = ua / (Math.PI * 2);
@@ -380,10 +395,10 @@ function sphereLitho(src: CanvasImageSource | null, boost: boolean, res: number,
  * Every vertex carries `thick` (mm) so the preview can shine light through it.
  * quality "print" = full detail (0.25 mm flat / 0.35 mm curved); "preview" = lighter mesh for the lit view.
  */
-export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSource | null)[], boost: boolean, side = 0, quality: LithoQuality = "print"): Promise<import("three").BufferGeometry> {
+export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSource | null)[], boost: boolean, side = 0, quality: LithoQuality = "print", sizeMM = 100): Promise<import("three").BufferGeometry> {
   const THREE = await import("three");
   const SU: ShapeUtilsT = { triangulateShape: (c, h) => THREE.ShapeUtils.triangulateShape(c as import("three").Vector2[], h as import("three").Vector2[][]), v2: (x, y) => new THREE.Vector2(x, y) };
-  const res = quality === "print" ? LITHO_RES : PREVIEW_RES;
+  const S = sizeMM;
   const make = ({ pos, idx, th }: { pos: Float32Array; idx: number[]; th: Float32Array }) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("thick", new THREE.BufferAttribute(th, 1)); g.setIndex(idx);
@@ -391,13 +406,13 @@ export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSour
   };
   const first = srcs.find(Boolean) ?? null;
   let g: import("three").BufferGeometry;
-  if (kind === "cylinder") g = make(cylinderLitho(first, boost, res.curved, SU));
-  else if (kind === "sphere") g = make(sphereLitho(first, boost, res.curved, SU));
+  if (kind === "cylinder") g = make(cylinderLitho(first, boost, lithoRes(kind, S, quality), SU, S));
+  else if (kind === "sphere") g = make(sphereLitho(first, boost, lithoRes(kind, S, quality), SU, S));
   else if (kind === "cube" || (kind === "lamp" && side < 0)) {
     // box of flat panels: relief outside, panels overlap in their rims at the corners
     const { mergeGeometries } = await import("three/examples/jsm/utils/BufferGeometryUtils.js");
-    const S = LITHO.side, inset = S / 2 - LITHO.rim, parts: import("three").BufferGeometry[] = [];
-    const r = quality === "print" ? 0.42 : 0.6; // whole cube in one file: 0.42 mm keeps it under 20 MB
+    const inset = S / 2 - LITHO.rim, parts: import("three").BufferGeometry[] = [];
+    const r = lithoRes(kind === "lamp" && quality === "print" ? "cube" : kind, S, quality);
     for (let i = 0; i < 4; i++) {
       const p = make(flatLitho(kind === "lamp" ? (srcs[i] ?? first) : first, boost, S, r, SU)).toNonIndexed();
       p.rotateX(Math.PI / 2); p.translate(0, -inset, 0); p.rotateZ((i * Math.PI) / 2); parts.push(p);
@@ -405,13 +420,11 @@ export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSour
     if (kind === "cube") { const top = make(flatLitho(first, boost, S, r, SU)).toNonIndexed(); top.translate(0, 0, inset); parts.push(top); }
     g = mergeGeometries(parts)!; g.translate(0, 0, S / 2);
   } else {
-    const size = kind === "shadow" ? 100 : kind === "heart" || kind === "star" ? 90 : LITHO.side;
     const src = kind === "lamp" ? (srcs[side] ?? first) : first;
-    g = make(flatLitho(src, boost, size, res.flat, SU, kind === "heart" || kind === "star" ? kind : undefined));
+    g = make(flatLitho(src, boost, S, lithoRes(kind, S, quality), SU, kind === "heart" || kind === "star" ? kind : undefined));
     g.rotateX(Math.PI / 2); // stand upright: how flat lithophanes are printed and shown
   }
   g = g.index ? g.toNonIndexed() : g;
   g.computeVertexNormals();
   return g;
 }
-

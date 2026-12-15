@@ -37,8 +37,8 @@ void main() {
  * Lit preview built from the real printable lithophane: the same relief that gets printed,
  * with light shining through it (thin = bright, thick = dark).
  */
-export function LithoPreview3D({ shape, srcs, boost, lit, className = "" }:
-  { shape: LithoShape; srcs: (CanvasImageSource | null)[]; boost: boolean; lit: number; className?: string }) {
+export function LithoPreview3D({ shape, srcs, boost, lit, sizeMM = 100, className = "" }:
+  { shape: LithoShape; srcs: (CanvasImageSource | null)[]; boost: boolean; lit: number; sizeMM?: number; className?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
   const [geo, setGeo] = useState<THREE.BufferGeometry | null>(null);
@@ -46,9 +46,9 @@ export function LithoPreview3D({ shape, srcs, boost, lit, className = "" }:
   useEffect(() => {
     if (!srcs.length) return;
     const ac = new AbortController();
-    lithoShapeGeometryAsync(shape, srcs, boost, -1, "preview", ac.signal).then(setGeo).catch(() => {});
+    lithoShapeGeometryAsync(shape, srcs, boost, -1, "preview", sizeMM, ac.signal).then(setGeo).catch(() => {});
     return () => ac.abort();
-  }, [shape, srcs, boost]);
+  }, [shape, srcs, boost, sizeMM]);
 
   useEffect(() => {
     const el = host.current!;

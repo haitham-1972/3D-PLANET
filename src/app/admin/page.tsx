@@ -4,7 +4,8 @@ import { useLang } from "@/lib/i18n";
 import { supabase } from "@/lib/supabase";
 import { isSupabaseOn } from "@/lib/config";
 import { filaments, printers, installations, deliveryZones } from "@/lib/data";
-import { useCatalog, CATEGORIES, CATEGORY_AR, type CatalogProduct, type Category, type Settings } from "@/lib/catalog";
+import { useCatalog, CATEGORIES, CATEGORY_AR, DEFAULT_SETTINGS, lithoPrice, type CatalogProduct, type Category, type Settings } from "@/lib/catalog";
+import { LITHO_SIZES } from "@/lib/lithophane";
 import { allOrders, updateOrderStatus, ORDER_STATUSES, type Order, type OrderStatus } from "@/lib/orders";
 import { ProductVisual } from "@/components/ProductCard";
 import { Icon } from "@/components/Icon";
@@ -351,8 +352,12 @@ function SettingsTab({ kind }: { kind: "filaments" | "printers" | "rates" | "del
           </div>
           <div className="space-y-3 rounded-3xl border border-line bg-card p-5">
             <h3 className="font-black">{t("أسعار الخدمات", "Service prices")}</h3>
-            <label className="flex items-center justify-between gap-3"><span className="font-bold">{t("ليثوفين (صورة إلى 3D)", "Lithophane (AI Image to 3D)")}</span>
-              <span className="flex items-center gap-2"><input className="input !w-24" type="number" min={0} value={s.services.lithophane} onChange={(e) => setS({ ...s, services: { ...s.services, lithophane: num(e.target.value) } })} />AED</span></label>
+            <b className="block">{t("ليثوفين حسب الحجم", "Lithophane by size")}</b>
+            {LITHO_SIZES.map((z) => (
+              <label key={z.id} className="flex items-center justify-between gap-3"><span className="font-bold">{t(`${z.ar} · ${z.cm} سم`, `${z.en} · ${z.cm} cm`)}</span>
+                <span className="flex items-center gap-2"><input className="input !w-24" type="number" min={0} value={lithoPrice(s, z.id)}
+                  onChange={(e) => { const sizes = { ...DEFAULT_SETTINGS.services.lithoSizes!, ...s.services.lithoSizes, [z.id]: num(e.target.value) }; setS({ ...s, services: { ...s.services, lithoSizes: sizes, lithophane: sizes.s } }); }} />AED</span></label>
+            ))}
             <label className="flex items-center justify-between gap-3"><span className="font-bold">{t("إصلاح فتحات المسح", "Scan hole fix")}</span>
               <span className="flex items-center gap-2"><input className="input !w-24" type="number" min={0} value={s.services.scanFix} onChange={(e) => setS({ ...s, services: { ...s.services, scanFix: num(e.target.value) } })} />AED</span></label>
             <p className="text-sm text-muted">{t("منتجات الديكور وتعديلات السيارات: أضفها من تبويب المنتجات بالسعر اللي بدك ياه.", "Decor and car mod items: add them in the Products tab with any price you want.")}</p>
