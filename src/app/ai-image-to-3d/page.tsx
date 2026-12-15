@@ -37,6 +37,17 @@ export default function AiImageTo3D() {
   const replaceSlot = useRef<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<"lit" | "model">("lit");
+  const [stlBusy, setStlBusy] = useState(false);
+  async function downloadSTL() {
+    setStlBusy(true);
+    try {
+      const sides = shape === "lamp" ? [0, 1, 2, 3] : [0]; // the lamp prints as 4 separate panels
+      for (const sd of sides) {
+        const g = await lithoShapeGeometryAsync(shape, previewSrcs, boost, sd, "print");
+        download(stlBlob(g), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${sd + 1}` : ""}.stl`);
+      }
+    } finally { setStlBusy(false); }
+  }
   const [side, setSide] = useState(0);
   const [panel, setPanel] = useState<THREE.BufferGeometry | null>(null);
   const samples = useMemo(() => (faces.length ? [0, 1, 2, 3].map((i) => sampleImage(i)) : []), [faces.length]);
@@ -206,6 +217,12 @@ export default function AiImageTo3D() {
               </div>
             </div>
           </div>
+
+          {/* STL */}
+          <button onClick={downloadSTL} disabled={stlBusy} className="btn btn-ghost w-full text-lg disabled:opacity-60">
+            {stlBusy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <Icon name="download" />}
+            {stlBusy ? t("عم نجهّز ملف STL…", "Preparing STL…") : shape === "lamp" ? t("حوّل لـ STL ونزّل (4 ملفات)", "Convert to STL and download (4 files)") : t("حوّل لـ STL ونزّل", "Convert to STL and download")}
+          </button>
 
           {/* price */}
           <div className="rounded-3xl border border-violet/50 bg-card p-5">
