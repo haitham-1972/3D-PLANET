@@ -5,12 +5,15 @@ import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
-export type LithoShape = "lamp" | "shadow" | "sphere" | "cylinder" | "heart" | "cube" | "star" | "panel";
+export type LithoShape = "lamp" | "shadow" | "sphere" | "cylinder" | "heart" | "cube" | "star" | "panel" | "frame_land" | "frame_port" | "moon" | "ceiling" | "tablelamp";
 export const LITHO_SHAPES: { id: LithoShape; ar: string; en: string }[] = [
   { id: "lamp", ar: "مصباح", en: "Lamp" }, { id: "shadow", ar: "صورة الظل", en: "Shadow Picture" },
   { id: "sphere", ar: "كرة", en: "Sphere" }, { id: "cylinder", ar: "أسطوانة", en: "Cylinder" },
   { id: "heart", ar: "قلب", en: "Heart" }, { id: "cube", ar: "مكعب", en: "Cube" },
   { id: "star", ar: "نجمة", en: "Star" }, { id: "panel", ar: "لوحة", en: "Panel" },
+  { id: "frame_land", ar: "برواز مضيء", en: "Light frame" }, { id: "frame_port", ar: "برواز LED", en: "LED frame" },
+  { id: "moon", ar: "مصباح قمر", en: "Moon lamp" }, { id: "ceiling", ar: "أباجورة سقف", en: "Ceiling shade" },
+  { id: "tablelamp", ar: "أباجورة طاولة", en: "Table lamp" },
 ];
 
 const VERT = /* glsl */ `
@@ -70,16 +73,43 @@ export function LithoPreview3D({ shape, srcs, boost, lit, sizeMM = 100, classNam
     // model is Z-up in mm: turn to Y-up, centre, scale to ~2 units
     const g = geo.clone(); g.rotateX(-Math.PI / 2); g.computeBoundingBox();
     const bb = g.boundingBox!, c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
-    const k = 2 / Math.max(sz.x, sz.y, sz.z); g.translate(-c.x, -c.y, -c.z); g.scale(k, k, k); // normals already rotate with the mesh
+    const k = (shape === "moon" || shape === "ceiling" || shape === "tablelamp" ? 1.55 : 2) / Math.max(sz.x, sz.y, sz.z); g.translate(-c.x, -c.y, -c.z); g.scale(k, k, k); // normals already rotate with the mesh
     const mesh = new THREE.Mesh(g, mat);
     const grp = new THREE.Group(); grp.add(mesh);
-    if (shape === "lamp" || shape === "cube" || shape === "cylinder" || shape === "sphere") {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.82, 0.14, 48), new THREE.MeshBasicMaterial({ color: 0x1c1f33 }));
-      base.position.y = -(sz.y * k) / 2 - 0.07; grp.add(base);
+    const W = sz.x * k, Hy = sz.y * k, D = sz.z * k, bottom = -Hy / 2;
+    const dark = new THREE.MeshBasicMaterial({ color: 0x1c1f33 }), black = new THREE.MeshBasicMaterial({ color: 0x111114 });
+    const wood = new THREE.MeshBasicMaterial({ color: 0x8a5a32 });
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, 0, rz); grp.add(o); return o; };
+    if (shape === "frame_land" || shape === "frame_port") {
+      // deep black light-box frame around the picture
+      const f = 0.09, d = 0.3;
+      add(new THREE.BoxGeometry(W + 2 * f, f, d), black, 0, Hy / 2 + f / 2, -d / 2 + D / 2);
+      add(new THREE.BoxGeometry(W + 2 * f, f, d), black, 0, -Hy / 2 - f / 2, -d / 2 + D / 2);
+      add(new THREE.BoxGeometry(f, Hy, d), black, W / 2 + f / 2, 0, -d / 2 + D / 2);
+      add(new THREE.BoxGeometry(f, Hy, d), black, -W / 2 - f / 2, 0, -d / 2 + D / 2);
+    } else if (shape === "moon") {
+      // wooden tripod cradle
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + 0.5;
+        const leg = add(new THREE.CylinderGeometry(0.035, 0.035, 0.75, 10), wood, Math.cos(a) * 0.32, bottom - 0.12, Math.sin(a) * 0.32);
+        leg.lookAt(0, bottom + 0.3, 0); leg.rotateX(Math.PI / 2);
+      }
+    } else if (shape === "ceiling") {
+      add(new THREE.CylinderGeometry(0.012, 0.012, 2.2, 8), black, 0, Hy / 2 + 1.1, 0);
+      add(new THREE.CylinderGeometry(0.12, 0.16, 0.08, 24), black, 0, Hy / 2 + 0.05, 0);
+    } else if (shape === "tablelamp") {
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const leg = add(new THREE.CylinderGeometry(0.03, 0.04, 0.7, 10), black, Math.cos(a) * 0.38, bottom - 0.3, Math.sin(a) * 0.38);
+        leg.rotation.set(Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35);
+      }
+      add(new THREE.CylinderGeometry(0.06, 0.06, 0.2, 12), black, 0, bottom - 0.05, 0);
+    } else if (shape === "lamp" || shape === "cube" || shape === "cylinder" || shape === "sphere") {
+      add(new THREE.CylinderGeometry(0.75, 0.82, 0.14, 48), dark, 0, bottom - 0.07, 0);
     } else {
-      const stand = new THREE.Mesh(new THREE.BoxGeometry(sz.x * k * 0.9, 0.1, 0.45), new THREE.MeshBasicMaterial({ color: 0x1c1f33 }));
-      stand.position.y = -(sz.y * k) / 2 - 0.05; grp.add(stand);
+      add(new THREE.BoxGeometry(W * 0.9, 0.1, 0.45), dark, 0, bottom - 0.05, 0);
     }
+    if (shape === "tablelamp" || shape === "moon") grp.position.y = 0.3; else if (shape === "ceiling") grp.position.y = -0.25;
     scene.add(grp);
 
     const resize = () => { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); };

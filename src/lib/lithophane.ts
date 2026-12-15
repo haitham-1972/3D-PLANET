@@ -133,7 +133,7 @@ export function renderLitho(src: CanvasImageSource | null, lit: number, boost: b
 /*  Printable lithophane for every shape                               */
 /* ------------------------------------------------------------------ */
 
-export type LithoKind = "lamp" | "shadow" | "sphere" | "cylinder" | "heart" | "cube" | "star" | "panel";
+export type LithoKind = "lamp" | "shadow" | "sphere" | "cylinder" | "heart" | "cube" | "star" | "panel" | "frame_land" | "frame_port" | "moon" | "ceiling" | "tablelamp";
 export type LithoQuality = "print" | "preview";
 
 /** Light lost per mm of white PLA (Beer–Lambert). The preview shader uses the same number. */
@@ -157,13 +157,20 @@ export function lithoDims(kind: LithoKind, S: number): { ar: string; en: string 
     case "sphere": return { ar: `كرة قطر ${c(S)} سم`, en: `Sphere Ø${c(S)} cm` };
     case "heart": return { ar: `قلب ${c(S)} سم`, en: `${c(S)} cm heart` };
     case "star": return { ar: `نجمة ${c(S)} سم`, en: `${c(S)} cm star` };
+    case "frame_land": return { ar: `برواز مضيء أفقي ${c(S)} × ${c(S * 0.75)} سم`, en: `Landscape light frame ${c(S)} × ${c(S * 0.75)} cm` };
+    case "frame_port": return { ar: `برواز LED عمودي ${c(S * 0.75)} × ${c(S)} سم`, en: `Portrait LED frame ${c(S * 0.75)} × ${c(S)} cm` };
+    case "moon": return { ar: `مصباح قمر قطر ${c(S)} سم مع حامل خشب`, en: `Moon lamp Ø${c(S)} cm with wooden stand` };
+    case "ceiling": return { ar: `أباجورة سقف قطر ${c(S)} × ارتفاع ${c(S * 0.6)} سم`, en: `Ceiling shade Ø${c(S)} × ${c(S * 0.6)} cm` };
+    case "tablelamp": return { ar: `أباجورة طاولة قطر ${c(S * 0.9)} × ارتفاع ${c(S * 0.75)} سم مع أرجل`, en: `Table lamp shade Ø${c(S * 0.9)} × ${c(S * 0.75)} cm on legs` };
     default: return { ar: `لوحة ${c(S)} × ${c(S)} سم`, en: `${c(S)} × ${c(S)} cm panel` };
   }
 }
 /** Detail (mm between points) for a shape at size S: finest 0.25 / 0.35 mm, coarser on big pieces so the STL stays under ~20 MB. */
 export function lithoRes(kind: LithoKind, S: number, quality: LithoQuality = "print") {
-  if (quality === "preview") return kind === "cylinder" || kind === "sphere" ? Math.max(0.6, S / 160) : Math.max(0.5, S / (kind === "cube" || kind === "lamp" ? 130 : 200));
+  if (quality === "preview") return ["cylinder", "sphere", "moon", "ceiling", "tablelamp"].includes(kind) ? Math.max(0.6, S / 160) : Math.max(0.5, S / (kind === "cube" || kind === "lamp" ? 130 : 200));
   if (kind === "cylinder") return Math.max(LITHO_RES.curved, Math.sqrt((2 * Math.PI * 0.4 * S * S) / 300000));
+  if (kind === "ceiling" || kind === "tablelamp") return Math.max(LITHO_RES.curved, Math.sqrt((2 * 2.1 * S * S) / 300000));
+  if (kind === "moon") return Math.max(LITHO_RES.curved, Math.sqrt((2 * 0.6 * S * S) / 100000));
   if (kind === "sphere") return Math.max(LITHO_RES.curved, Math.sqrt((2 * 0.96 * S * S) / 150000));
   if (kind === "cube") return Math.max(0.44, S * 0.0053);
   return Math.max(LITHO_RES.flat, Math.sqrt((2 * S * S) / 380000));
@@ -311,13 +318,15 @@ function inside(pts: [number, number][], x: number, y: number) {
 }
 
 /** Flat lithophane of `size` mm (heart / star outline optional), rim along the edge, relief on +Z, flat back. */
-function flatLitho(src: CanvasImageSource | null, boost: boolean, size: number, res: number, SU: ShapeUtilsT, mask?: "heart" | "star", flipU = false) {
+/** `rect` = [w, h] mm for rectangular frames (size = the longer side). */
+function flatLitho(src: CanvasImageSource | null, boost: boolean, size: number, res: number, SU: ShapeUtilsT, mask?: "heart" | "star", flipU = false, rect?: [number, number]) {
   const G = Math.round(size / res), step = size / G, rimCells = LITHO.rim / step, R = G + 1;
-  const img = brightnessRect(src, boost, 1, size);
+  const img = brightnessRect(src, boost, rect ? rect[0] / rect[1] : 1, size);
   const pts = mask ? outline(mask) : null;
+  const inRect = (x: number, y: number) => !rect || (Math.abs(x) <= rect[0] / 2 && Math.abs(y) <= rect[1] / 2);
   // cells inside the outline (cell centre test), then remove corner-only contacts so the outline is one clean loop
   const cell = new Uint8Array(G * G);
-  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) cell[j * G + i] = !pts || inside(pts, ((i + 0.5) / G) * 2 - 1, ((j + 0.5) / G) * 2 - 1) ? 1 : 0;
+  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) cell[j * G + i] = (!pts || inside(pts, ((i + 0.5) / G) * 2 - 1, ((j + 0.5) / G) * 2 - 1)) && inRect(((i + 0.5) / G - 0.5) * size, ((j + 0.5) / G - 0.5) * size) ? 1 : 0;
   const C = (i: number, j: number) => (i < 0 || j < 0 || i >= G || j >= G ? 0 : cell[j * G + i]);
   for (let changed = true; changed;) {
     changed = false;
@@ -344,27 +353,77 @@ function flatLitho(src: CanvasImageSource | null, boost: boolean, size: number, 
     (i, j) => {
       const dd = D[j * R + i];
       if (dd <= rimCells) return RIM_H;
-      const tt = thick(img(flipU ? 1 - us[i] : us[i], us[j]));
+      const uu = rect ? (us[i] - 0.5) * (size / rect[0]) + 0.5 : us[i], vv = rect ? (us[j] - 0.5) * (size / rect[1]) + 0.5 : us[j];
+      const tt = thick(img(flipU ? 1 - uu : uu, vv));
       return dd <= rimCells + 1 ? (RIM_H + tt) / 2 : tt; // one-step bevel from rim to picture
     },
     (i, j) => !!cell[j * G + i], { kind: "cap" }, SU);
 }
 
-/** Cylinder S tall, Ø0.8·S: photo on the front half, rims top and bottom, open inside for the light. */
-function cylinderLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT, S = 100) {
-  const R = S * 0.4, Hh = S, arc = Math.PI, rim = LITHO.rim, imgH = Hh - 2 * rim;
+/**
+ * Open tube (radius R, height Hh) with rims top and bottom, open inside for the light.
+ * copies 1: photo on the front half, back plain; copies 2: the photo on both halves (lampshades).
+ */
+function cylinderLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT, R: number, Hh: number, copies: 1 | 2) {
+  const rim = LITHO.rim, imgH = Hh - 2 * rim, arc = Math.PI; // each photo covers half the tube
   const img = brightnessRect(src, boost, (R * arc) / imgH, R * arc);
-  const fa = arc / (Math.PI * 2);
-  const us = [...span(0, fa, (R * arc) / res, true), ...span(fa, 1, (R * (2 * Math.PI - arc)) / 2)]; us.pop(); // wrap: drop u = 1
+  const us = copies === 2 ? span(0, 1, (2 * Math.PI * R) / res, true) : [...span(0, 0.5, (R * arc) / res, true), ...span(0.5, 1, (R * arc) / 2)];
+  us.pop(); // wrap: drop u = 1
   const vs = [...span(0, rim, 2, true), ...span(rim, Hh - rim, imgH / res), ...span(Hh - rim, Hh, 2)];
   return sheet(us, vs, true, (i, j) => {
-    const a = us[i] * Math.PI * 2 - Math.PI / 2 - arc / 2; // photo centred facing -Y (the viewer)
+    const a = us[i] * Math.PI * 2 - Math.PI / 2 - arc / 2; // first photo centred facing -Y (the viewer)
     return { p: [Math.cos(a) * R, Math.sin(a) * R, vs[j]], n: [Math.cos(a), Math.sin(a), 0] };
   }, (i, j) => {
     const z = vs[j]; if (z <= rim + 1e-6 || z >= Hh - rim - 1e-6) return RIM_H;
-    if (us[i] > fa + 1e-9) return LITHO.thickest;
-    return thick(img(us[i] / fa, (z - rim) / imgH));
+    const u = us[i] * 2; // 0..2: two halves
+    if (copies === 1 && u > 1 + 1e-9) return LITHO.thickest;
+    return thick(img(u % 1, (z - rim) / imgH));
   }, () => true, { kind: "rows", rows: [0, vs.length - 1] }, SU);
+}
+
+/** Moon surface lightness 0..1 at a direction: soft maria + craters with bright rims. Deterministic. */
+const CRATERS = (() => {
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  return Array.from({ length: 70 }, () => {
+    const z = rnd() * 2 - 1, t = rnd() * Math.PI * 2, r = Math.sqrt(1 - z * z);
+    return { d: [r * Math.cos(t), r * Math.sin(t), z] as V3, r: 0.04 + rnd() ** 2 * 0.22 };
+  });
+})();
+function moonLight(n: V3) {
+  let m = 0.6 + 0.24 * Math.sin(3.1 * n[0] + 1.3 * n[1]) * Math.cos(2.7 * n[2] + 0.5) + 0.1 * Math.sin(7.3 * n[1] - 2.1 * n[2] + 0.7) * Math.sin(6.1 * n[0] + 1.9)
+    + 0.05 * Math.sin(17 * n[0] + 13 * n[2]) * Math.cos(15 * n[1]);
+  for (const c of CRATERS) {
+    const d = Math.acos(Math.max(-1, Math.min(1, n[0] * c.d[0] + n[1] * c.d[1] + n[2] * c.d[2])));
+    if (d > c.r * 1.25) continue;
+    const q = d / c.r;
+    m += q < 0.85 ? -0.22 * (1 - q * q) : q < 1.1 ? 0.3 * (1 - Math.abs(q - 0.97) / 0.13) : 0;
+  }
+  return Math.min(1, Math.max(0, m));
+}
+
+/** Moon lamp ØS: crater surface all round, your photo in a round window on the front, opening underneath for the light. */
+function moonLitho(src: CanvasImageSource | null, boost: boolean, res: number, SU: ShapeUtilsT, S: number) {
+  const R = S / 2, deg = Math.PI / 180, lat0 = -55 * deg, lat1 = 84 * deg, rimLat = LITHO.rim / R;
+  const fc = 8 * deg, rho = 46 * deg, fade = 5 * deg, aw = 62 * deg;
+  const img = brightnessRect(src, boost, 1, 2 * R * rho);
+  const coarse = Math.max(1.1, res * 2.6);
+  const a0 = 0.5 - aw / (2 * Math.PI), a1 = 0.5 + aw / (2 * Math.PI);
+  const us = [...span(0, a0, (2 * Math.PI * R * a0) / coarse, true), ...span(a0, a1, (2 * Math.PI * R * (a1 - a0)) / res), ...span(a1, 1, (2 * Math.PI * R * (1 - a1)) / coarse)]; us.pop();
+  const f0 = fc - rho, f1 = fc + rho;
+  const vs = [...span(lat0, lat0 + rimLat, 2, true), ...span(lat0 + rimLat, f0, (R * (f0 - lat0 - rimLat)) / coarse), ...span(f0, f1, (R * (f1 - f0)) / res),
+    ...span(f1, lat1 - rimLat / 2, (R * (lat1 - rimLat / 2 - f1)) / coarse), ...span(lat1 - rimLat / 2, lat1, 1)];
+  const innerRows: number[] = []; for (let j = 0; j < vs.length; j += 3) innerRows.push(j); if (innerRows.at(-1) !== vs.length - 1) innerRows.push(vs.length - 1);
+  const dir = (i: number, j: number): V3 => { const a = (us[i] - 0.5) * Math.PI * 2, f = vs[j]; return [Math.sin(a) * Math.cos(f), -Math.cos(a) * Math.cos(f), Math.sin(f)]; };
+  return sheet(us, vs, true, (i, j) => { const n = dir(i, j); return { p: [n[0] * R, n[1] * R, n[2] * R + R], n }; }, (i, j) => {
+    const f = vs[j]; if (f <= lat0 + rimLat + 1e-9 || f >= lat1 - rimLat / 2 - 1e-9) return RIM_H;
+    const n = dir(i, j);
+    const moon = thick(0.12 + 0.8 * moonLight(n));
+    const a = (us[i] - 0.5) * Math.PI * 2, x = a * Math.cos(f), y = f - fc, r = Math.hypot(x, y);
+    if (r >= rho) return moon;
+    const photo = thick(img(x / (2 * rho) + 0.5, y / (2 * rho) + 0.5));
+    const w = Math.min(1, (rho - r) / fade); // soft edge into the moon
+    return photo * w + moon * (1 - w);
+  }, () => true, { kind: "rows", rows: innerRows }, SU);
 }
 
 /** Sphere ØS with a light opening at the bottom; photo window on the front. */
@@ -406,7 +465,10 @@ export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSour
   };
   const first = srcs.find(Boolean) ?? null;
   let g: import("three").BufferGeometry;
-  if (kind === "cylinder") g = make(cylinderLitho(first, boost, lithoRes(kind, S, quality), SU, S));
+  if (kind === "cylinder") g = make(cylinderLitho(first, boost, lithoRes(kind, S, quality), SU, S * 0.4, S, 1));
+  else if (kind === "ceiling") g = make(cylinderLitho(first, boost, lithoRes(kind, S, quality), SU, S * 0.5, S * 0.6, 2));
+  else if (kind === "tablelamp") g = make(cylinderLitho(first, boost, lithoRes(kind, S, quality), SU, S * 0.45, S * 0.75, 2));
+  else if (kind === "moon") g = make(moonLitho(first, boost, lithoRes(kind, S, quality), SU, S));
   else if (kind === "sphere") g = make(sphereLitho(first, boost, lithoRes(kind, S, quality), SU, S));
   else if (kind === "cube" || (kind === "lamp" && side < 0)) {
     // box of flat panels: relief outside, panels overlap in their rims at the corners
@@ -421,7 +483,8 @@ export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSour
     g = mergeGeometries(parts)!; g.translate(0, 0, S / 2);
   } else {
     const src = kind === "lamp" ? (srcs[side] ?? first) : first;
-    g = make(flatLitho(src, boost, S, lithoRes(kind, S, quality), SU, kind === "heart" || kind === "star" ? kind : undefined));
+    const rect: [number, number] | undefined = kind === "frame_land" ? [S, S * 0.75] : kind === "frame_port" ? [S * 0.75, S] : undefined;
+    g = make(flatLitho(src, boost, S, lithoRes(kind, S, quality), SU, kind === "heart" || kind === "star" ? kind : undefined, false, rect));
     g.rotateX(Math.PI / 2); // stand upright: how flat lithophanes are printed and shown
   }
   g = g.index ? g.toNonIndexed() : g;
