@@ -15,7 +15,9 @@ export const NO_CROP: LithoCrop = { z: 1, x: 0, y: 0 };
 export function cropRect(w: number, h: number, aspect: number, c: LithoCrop = NO_CROP) {
   let sw = w, sh = w / aspect; if (sh > h) { sh = h; sw = h * aspect; }
   sw /= c.z; sh /= c.z;
-  const cx = w / 2 + (c.x * (w - sw)) / 2, cy = h / 2 - (c.y * (h - sh)) / 2;
+  // the photo can always move: at least half its width / height, past the edge the print stays plain (bright)
+  const tx = Math.max(w - sw, sw / 2), ty = Math.max(h - sh, sh / 2);
+  const cx = w / 2 + (c.x * tx) / 2, cy = h / 2 - (c.y * ty) / 2;
   return [cx - sw / 2, cy - sh / 2, sw, sh] as const;
 }
 /** Crops for the photos of the model being built (set by lithoShapeGeometry). */

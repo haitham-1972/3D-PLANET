@@ -128,8 +128,8 @@ export default function AiImageTo3D() {
       </PageHero>
 
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-8 lg:grid-cols-[1.15fr_1fr]">
-        {/* preview */}
-        <div className="lg:sticky lg:top-28 lg:self-start">
+        {/* preview, with the photo position controls right under the model */}
+        <div className="lg:self-start">
           <div className="overflow-hidden rounded-3xl border border-line bg-[#07081a]">
             <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
               <div className="flex gap-1 rounded-full bg-white/5 p-1 text-sm">
@@ -157,6 +157,55 @@ export default function AiImageTo3D() {
                   </>}
             </div>
           </div>
+          {/* photo position: zoom and move */}
+          {sources.some(Boolean) && (() => {
+                const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
+                const c = crops[ei];
+                const step = 0.1;
+                const arrow = (label: string, icon: string, dx: number, dy: number) => (
+                  <button type="button" aria-label={label} title={label} onClick={() => setCrop(ei, { x: c.x - dx, y: c.y - dy })}
+                    className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-white/5 text-lg font-black hover:border-violet">{icon}</button>
+                );
+                return (
+                  <div className="mt-4 rounded-3xl border border-violet/40 bg-card p-4">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <b>{t("مكان الصورة", "Photo position")}</b>
+                      {slots > 1 && (
+                        <div className="flex gap-1">
+                          {[0, 1, 2, 3].map((i) => (
+                            <button key={i} type="button" onClick={() => setEdit(i)} className={`h-8 min-w-8 rounded-full px-2 text-sm font-black ${ei === i ? "grad text-white" : "bg-white/5 text-muted"}`}>{i + 1}</button>
+                          ))}
+                        </div>
+                      )}
+                      <button type="button" onClick={() => setCrop(ei, NO_CROP)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
+                    </div>
+                    <div dir="ltr" className="flex items-center gap-3">
+                      <button type="button" aria-label={t("صغّر", "Zoom out")} onClick={() => setCrop(ei, { z: c.z - 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">−</button>
+                      <label className="flex-1">
+                        <span className="mb-1 flex justify-between text-sm font-bold"><span dir="ltr">{Math.round(c.z * 100)}%</span><span>{t("تكبير", "Zoom")}</span></span>
+                        <input aria-label={t("تكبير", "Zoom")} type="range" min={100} max={300} value={Math.round(c.z * 100)} onChange={(e) => setCrop(ei, { z: +e.target.value / 100 })} className="w-full accent-violet-500" />
+                      </label>
+                      <button type="button" aria-label={t("كبّر", "Zoom in")} onClick={() => setCrop(ei, { z: c.z + 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">+</button>
+                    </div>
+                    <div className="mt-3 flex items-center gap-4">
+                      <div dir="ltr" className="grid grid-cols-3 gap-1">
+                        <span />{arrow(t("فوق", "Up"), "↑", 0, step)}<span />
+                        {arrow(t("يسار", "Left"), "←", -step, 0)}
+                        <button type="button" aria-label={t("بالنص", "Centre")} onClick={() => setCrop(ei, { x: 0, y: 0 })} className="grid h-11 w-11 place-items-center rounded-xl bg-white/5 text-xs text-muted">●</button>
+                        {arrow(t("يمين", "Right"), "→", step, 0)}
+                        <span />{arrow(t("تحت", "Down"), "↓", 0, -step)}<span />
+                      </div>
+                      <div className="flex-1 space-y-2 text-sm">
+                        <label className="block"><span className="font-bold">{t("يمين / يسار", "Left / right")}</span>
+                          <input dir="ltr" aria-label={t("يمين / يسار", "Left / right")} type="range" min={-100} max={100} value={Math.round(-c.x * 100)} onChange={(e) => setCrop(ei, { x: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
+                        <label className="block"><span className="font-bold">{t("فوق / تحت", "Up / down")}</span>
+                          <input dir="ltr" aria-label={t("فوق / تحت", "Up / down")} type="range" min={-100} max={100} value={Math.round(-c.y * 100)} onChange={(e) => setCrop(ei, { y: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-xs text-muted">{t("إذا حرّكت الصورة لبرّا حدودها، المكان الفاضي بيطلع فاتح ومضيء.", "If you move the photo past its edge, the empty part prints plain and bright.")}</p>
+                  </div>
+                );
+              })()}
         </div>
 
         {/* controls */}
@@ -234,55 +283,6 @@ export default function AiImageTo3D() {
               ))}
             </div>
 
-            {/* photo position: zoom and move, right under the photo */}
-            {sources.some(Boolean) && (() => {
-              const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
-              const c = crops[ei];
-              const step = 0.1;
-              const arrow = (label: string, icon: string, dx: number, dy: number) => (
-                <button type="button" aria-label={label} title={label} onClick={() => setCrop(ei, { x: c.x - dx, y: c.y - dy })}
-                  className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-white/5 text-lg font-black hover:border-violet">{icon}</button>
-              );
-              return (
-                <div className="mt-4 rounded-2xl border border-violet/30 bg-white/5 p-4">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <b>{t("مكان الصورة", "Photo position")}</b>
-                    {slots > 1 && (
-                      <div className="flex gap-1">
-                        {[0, 1, 2, 3].map((i) => (
-                          <button key={i} type="button" onClick={() => setEdit(i)} className={`h-8 min-w-8 rounded-full px-2 text-sm font-black ${ei === i ? "grad text-white" : "bg-white/5 text-muted"}`}>{i + 1}</button>
-                        ))}
-                      </div>
-                    )}
-                    <button type="button" onClick={() => setCrop(ei, NO_CROP)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <button type="button" aria-label={t("صغّر", "Zoom out")} onClick={() => setCrop(ei, { z: c.z - 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">−</button>
-                    <label className="flex-1">
-                      <span className="mb-1 flex justify-between text-sm font-bold"><span>{t("تكبير", "Zoom")}</span><span dir="ltr">{Math.round(c.z * 100)}%</span></span>
-                      <input aria-label={t("تكبير", "Zoom")} type="range" min={100} max={300} value={Math.round(c.z * 100)} onChange={(e) => setCrop(ei, { z: +e.target.value / 100 })} className="w-full accent-violet-500" />
-                    </label>
-                    <button type="button" aria-label={t("كبّر", "Zoom in")} onClick={() => setCrop(ei, { z: c.z + 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">+</button>
-                  </div>
-                  <div className="mt-3 flex items-center gap-4">
-                    <div dir="ltr" className="grid grid-cols-3 gap-1">
-                      <span />{arrow(t("فوق", "Up"), "↑", 0, step)}<span />
-                      {arrow(t("يسار", "Left"), "←", -step, 0)}
-                      <button type="button" aria-label={t("بالنص", "Centre")} onClick={() => setCrop(ei, { x: 0, y: 0 })} className="grid h-11 w-11 place-items-center rounded-xl bg-white/5 text-xs text-muted">●</button>
-                      {arrow(t("يمين", "Right"), "→", step, 0)}
-                      <span />{arrow(t("تحت", "Down"), "↓", 0, -step)}<span />
-                    </div>
-                    <div className="flex-1 space-y-2 text-sm">
-                      <label className="block"><span className="font-bold">{t("يمين / يسار", "Left / right")}</span>
-                        <input dir="ltr" aria-label={t("يمين / يسار", "Left / right")} type="range" min={-100} max={100} value={Math.round(-c.x * 100)} onChange={(e) => setCrop(ei, { x: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
-                      <label className="block"><span className="font-bold">{t("فوق / تحت", "Up / down")}</span>
-                        <input dir="ltr" aria-label={t("فوق / تحت", "Up / down")} type="range" min={-100} max={100} value={Math.round(-c.y * 100)} onChange={(e) => setCrop(ei, { y: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
-                    </div>
-                  </div>
-                  <p className="mt-2 text-xs text-muted">{t("التحريك بيشتغل لما تكون الصورة أعرض أو أطول من الشكل، أو بعد التكبير.", "Moving works when the photo is wider or taller than the shape, or after zooming in.")}</p>
-                </div>
-              );
-            })()}
 
             <div className="mt-5 space-y-4">
               <label className="block">
