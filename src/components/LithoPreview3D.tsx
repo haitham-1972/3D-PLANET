@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { LITHO, LITHO_K } from "@/lib/lithophane";
+import { LITHO, LITHO_K, type LithoCrop } from "@/lib/lithophane";
 import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -40,8 +40,8 @@ void main() {
  * Lit preview built from the real printable lithophane: the same relief that gets printed,
  * with light shining through it (thin = bright, thick = dark).
  */
-export function LithoPreview3D({ shape, srcs, boost, lit, sizeMM = 100, className = "" }:
-  { shape: LithoShape; srcs: (CanvasImageSource | null)[]; boost: boolean; lit: number; sizeMM?: number; className?: string }) {
+export function LithoPreview3D({ shape, srcs, crops, boost, lit, sizeMM = 100, className = "" }:
+  { shape: LithoShape; srcs: (CanvasImageSource | null)[]; crops?: LithoCrop[]; boost: boolean; lit: number; sizeMM?: number; className?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
   const [geo, setGeo] = useState<THREE.BufferGeometry | null>(null);
@@ -49,9 +49,9 @@ export function LithoPreview3D({ shape, srcs, boost, lit, sizeMM = 100, classNam
   useEffect(() => {
     if (!srcs.length) return;
     const ac = new AbortController();
-    lithoShapeGeometryAsync(shape, srcs, boost, -1, "preview", sizeMM, ac.signal).then(setGeo).catch(() => {});
+    lithoShapeGeometryAsync(shape, srcs, boost, -1, "preview", sizeMM, ac.signal, crops).then(setGeo).catch(() => {});
     return () => ac.abort();
-  }, [shape, srcs, boost, sizeMM]);
+  }, [shape, srcs, boost, sizeMM, crops]);
 
   useEffect(() => {
     const el = host.current!;

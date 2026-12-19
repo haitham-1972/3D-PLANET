@@ -8,6 +8,19 @@ export const LITHO = { side: 80, rim: 4, thinnest: 0.8, thickest: 3.0 };
 const SIZE = 320;
 export const LITHO_TEX = SIZE; // size of the preview canvases (fixed)
 
+/** How the customer placed the photo: zoom z ≥ 1, x / y from -1 (left / down) to 1 (right / up). */
+export type LithoCrop = { z: number; x: number; y: number };
+export const NO_CROP: LithoCrop = { z: 1, x: 0, y: 0 };
+/** Part of a w×h photo to use for a picture of `aspect` (w/h): cover-crop, then zoom and move. */
+export function cropRect(w: number, h: number, aspect: number, c: LithoCrop = NO_CROP) {
+  let sw = w, sh = w / aspect; if (sh > h) { sh = h; sw = h * aspect; }
+  sw /= c.z; sh /= c.z;
+  const cx = w / 2 + (c.x * (w - sw)) / 2, cy = h / 2 - (c.y * (h - sh)) / 2;
+  return [cx - sw / 2, cy - sh / 2, sw, sh] as const;
+}
+/** Crops for the photos of the model being built (set by lithoShapeGeometry). */
+let CROPS = new Map<unknown, LithoCrop>();
+
 export async function loadImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   const img = new Image();
@@ -95,7 +108,7 @@ export async function lithoPanelGeometry(src: CanvasImageSource | null, boost: b
   return g;
 }
 
-export function renderLitho(src: CanvasImageSource | null, lit: number, boost: boolean, out?: HTMLCanvasElement) {
+export function renderLitho(src: CanvasImageSource | null, lit: number, boost: boolean, out?: HTMLCanvasElement, crop?: LithoCrop) {
   const c = out ?? document.createElement("canvas"); c.width = c.height = SIZE;
   const x = c.getContext("2d", { willReadFrequently: true })!;
   x.fillStyle = "#fff"; x.fillRect(0, 0, SIZE, SIZE);
@@ -103,8 +116,8 @@ export function renderLitho(src: CanvasImageSource | null, lit: number, boost: b
     // cover-crop square
     const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width;
     const h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
-    const s = Math.min(w, h);
-    x.drawImage(src, (w - s) / 2, (h - s) / 2, s, s, 0, 0, SIZE, SIZE);
+    const [sx, sy, sw, sh] = cropRect(w, h, 1, crop);
+    x.drawImage(src, sx, sy, sw, sh, 0, 0, SIZE, SIZE);
   }
   const img = x.getImageData(0, 0, SIZE, SIZE); const d = img.data;
   // luminance + optional contrast stretch
@@ -193,8 +206,8 @@ function brightnessRect(src: CanvasImageSource | null, boost: boolean, aspect: n
   if (src) {
     const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width;
     const h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
-    let sw = w, sh = w / aspect; if (sh > h) { sh = h; sw = h * aspect; }
-    x.drawImage(src, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, W, H);
+    const [sx, sy, sw, sh] = cropRect(w, h, aspect, CROPS.get(src));
+    x.drawImage(src, sx, sy, sw, sh, 0, 0, W, H);
   }
   const d = x.getImageData(0, 0, W, H).data;
   const P = new Float32Array(W * H); // perceptual luma 0..1
@@ -454,8 +467,9 @@ function sphereLitho(src: CanvasImageSource | null, boost: boolean, res: number,
  * Every vertex carries `thick` (mm) so the preview can shine light through it.
  * quality "print" = full detail (0.25 mm flat / 0.35 mm curved); "preview" = lighter mesh for the lit view.
  */
-export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSource | null)[], boost: boolean, side = 0, quality: LithoQuality = "print", sizeMM = 100): Promise<import("three").BufferGeometry> {
+export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSource | null)[], boost: boolean, side = 0, quality: LithoQuality = "print", sizeMM = 100, crops?: (LithoCrop | null)[]): Promise<import("three").BufferGeometry> {
   const THREE = await import("three");
+  CROPS = new Map(); srcs.forEach((s, i) => { if (s && crops?.[i]) CROPS.set(s, crops[i]!); });
   const SU: ShapeUtilsT = { triangulateShape: (c, h) => THREE.ShapeUtils.triangulateShape(c as import("three").Vector2[], h as import("three").Vector2[][]), v2: (x, y) => new THREE.Vector2(x, y) };
   const S = sizeMM;
   const make = ({ pos, idx, th }: { pos: Float32Array; idx: number[]; th: Float32Array }) => {

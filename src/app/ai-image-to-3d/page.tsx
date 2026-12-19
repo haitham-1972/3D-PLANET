@@ -6,7 +6,7 @@ import { go } from "@/components/PreviewNav";
 import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog, lithoPrice } from "@/lib/catalog";
-import { LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
+import { NO_CROP, type LithoCrop, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
 import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
@@ -39,13 +39,20 @@ export default function AiImageTo3D() {
   const replaceSlot = useRef<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<"lit" | "model">("lit");
+  // where the photo sits inside the lithophane, one per side; the 3D model follows a moment after the sliders stop
+  const [crops, setCrops] = useState<LithoCrop[]>([NO_CROP, NO_CROP, NO_CROP, NO_CROP]);
+  const [cropsDeb, setCropsDeb] = useState<LithoCrop[]>(crops);
+  useEffect(() => { const id = setTimeout(() => setCropsDeb(crops), 300); return () => clearTimeout(id); }, [crops]);
+  const [edit, setEdit] = useState(0);
+  const setCrop = (i: number, c: Partial<LithoCrop>) => setCrops((all) => all.map((x, k) => (k === i ? {
+    z: Math.min(3, Math.max(1, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) } : x)));
   const [stlBusy, setStlBusy] = useState(false);
   async function downloadSTL() {
     setStlBusy(true);
     try {
       const sides = shape === "lamp" ? [0, 1, 2, 3] : [0]; // the lamp prints as 4 separate panels
       for (const sd of sides) {
-        const g = await lithoShapeGeometryAsync(shape, previewSrcs, boost, sd, "print", sizeMM);
+        const g = await lithoShapeGeometryAsync(shape, previewSrcs, boost, sd, "print", sizeMM, undefined, crops);
         download(stlBlob(g), `3dplanet-lithophane-${shape}-${sizeMM / 10}cm${shape === "lamp" ? `-side${sd + 1}` : ""}.stl`);
       }
     } finally { setStlBusy(false); }
@@ -70,14 +77,14 @@ export default function AiImageTo3D() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!faces.length) return;
-    const first = sources.find(Boolean) ?? null;
+    const firstIdx = sources.findIndex(Boolean), first = firstIdx >= 0 ? sources[firstIdx] : null;
     faces.forEach((c, i) => {
-      renderLitho(sources[i] ?? first ?? sampleImage(i), lit / 100, boost, c);
+      renderLitho(sources[i] ?? first ?? sampleImage(i), lit / 100, boost, c, sources[i] ? crops[i] : firstIdx >= 0 ? crops[firstIdx] : undefined);
       const th = thumbs.current[i];
       if (th) { th.width = th.height = 160; th.getContext("2d")!.drawImage(c, 0, 0, 160, 160); }
     });
     setVersion((v) => v + 1);
-  }, [faces, sources, lit, boost]);
+  }, [faces, sources, lit, boost, crops]);
 
   useEffect(() => {
     if (view !== "model") return;
@@ -85,9 +92,9 @@ export default function AiImageTo3D() {
     const srcs = previewSrcs;
     setPanel(null); // eslint-disable-line react-hooks/set-state-in-effect
     const ac = new AbortController();
-    lithoShapeGeometryAsync(shape, srcs, boost, side, "print", sizeMM, ac.signal).then((g) => { if (alive) setPanel(g); }).catch(() => {});
+    lithoShapeGeometryAsync(shape, srcs, boost, side, "print", sizeMM, ac.signal, cropsDeb).then((g) => { if (alive) setPanel(g); }).catch(() => {});
     return () => { alive = false; ac.abort(); };
-  }, [view, side, previewSrcs, boost, shape, sizeMM]);
+  }, [view, side, previewSrcs, boost, shape, sizeMM, cropsDeb]);
 
   const slots = shape === "lamp" ? 4 : 1;
   const filled = sources.slice(0, slots).filter(Boolean).length;
@@ -97,15 +104,16 @@ export default function AiImageTo3D() {
     // any photo type: JPG, PNG, WebP, iPhone HEIC (where the browser can open it), files with no type
     const list = Array.from(files).filter((f) => !f.type || f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name));
     if (!list.length) { setUpErr(t("هذا مش ملف صورة. اختار صورة JPG أو PNG.", "That is not an image. Choose a JPG or PNG photo.")); return; }
-    const next = [...sources]; const nn = [...names]; let failed = 0;
+    const next = [...sources]; const nn = [...names]; let failed = 0; const changed: number[] = [];
     for (const f of list) {
       let slot = replaceSlot.current ?? next.findIndex((s, i) => !s && i < slots);
       if (slot === -1 || slot == null) slot = 0;
-      try { next[slot] = await loadImage(f); nn[slot] = f.name; } catch { failed++; }
+      try { next[slot] = await loadImage(f); nn[slot] = f.name; changed.push(slot); } catch { failed++; }
       replaceSlot.current = null;
     }
     if (failed) setUpErr(t("ما قدرنا نفتح الصورة. إذا كانت من آيفون (HEIC)، صوّرها كـ JPG أو ابعتها لنفسك على واتساب وارفعها من هناك.", "We couldn't open that photo. If it's an iPhone HEIC photo, save it as JPG (or send it to yourself on WhatsApp) and upload that."));
     setSources(next); setNames(nn);
+    if (changed.length) setCrops((all) => all.map((x, k) => (changed.includes(k) ? NO_CROP : x)));
   }
 
   const flow = [t("ارفع صورة", "Upload photo"), t("اختار الشكل", "Choose shape"), t("شوف المعاينة مضاءة", "See lit preview"), t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`), t("نطبع", "Print")];
@@ -138,7 +146,7 @@ export default function AiImageTo3D() {
               )}
             </div>
             {view === "lit"
-              ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} boost={boost} sizeMM={sizeMM} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
+              ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} crops={cropsDeb} boost={boost} sizeMM={sizeMM} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
               : <ModelViewer geometry={panel} color="#f1ece0" className="h-[340px] sm:h-[460px]" />}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm">
               {view === "lit"
@@ -225,6 +233,56 @@ export default function AiImageTo3D() {
                 </button>
               ))}
             </div>
+
+            {/* photo position: zoom and move, right under the photo */}
+            {sources.some(Boolean) && (() => {
+              const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
+              const c = crops[ei];
+              const step = 0.1;
+              const arrow = (label: string, icon: string, dx: number, dy: number) => (
+                <button type="button" aria-label={label} title={label} onClick={() => setCrop(ei, { x: c.x - dx, y: c.y - dy })}
+                  className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-white/5 text-lg font-black hover:border-violet">{icon}</button>
+              );
+              return (
+                <div className="mt-4 rounded-2xl border border-violet/30 bg-white/5 p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <b>{t("مكان الصورة", "Photo position")}</b>
+                    {slots > 1 && (
+                      <div className="flex gap-1">
+                        {[0, 1, 2, 3].map((i) => (
+                          <button key={i} type="button" onClick={() => setEdit(i)} className={`h-8 min-w-8 rounded-full px-2 text-sm font-black ${ei === i ? "grad text-white" : "bg-white/5 text-muted"}`}>{i + 1}</button>
+                        ))}
+                      </div>
+                    )}
+                    <button type="button" onClick={() => setCrop(ei, NO_CROP)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button type="button" aria-label={t("صغّر", "Zoom out")} onClick={() => setCrop(ei, { z: c.z - 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">−</button>
+                    <label className="flex-1">
+                      <span className="mb-1 flex justify-between text-sm font-bold"><span>{t("تكبير", "Zoom")}</span><span dir="ltr">{Math.round(c.z * 100)}%</span></span>
+                      <input aria-label={t("تكبير", "Zoom")} type="range" min={100} max={300} value={Math.round(c.z * 100)} onChange={(e) => setCrop(ei, { z: +e.target.value / 100 })} className="w-full accent-violet-500" />
+                    </label>
+                    <button type="button" aria-label={t("كبّر", "Zoom in")} onClick={() => setCrop(ei, { z: c.z + 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">+</button>
+                  </div>
+                  <div className="mt-3 flex items-center gap-4">
+                    <div dir="ltr" className="grid grid-cols-3 gap-1">
+                      <span />{arrow(t("فوق", "Up"), "↑", 0, step)}<span />
+                      {arrow(t("يسار", "Left"), "←", -step, 0)}
+                      <button type="button" aria-label={t("بالنص", "Centre")} onClick={() => setCrop(ei, { x: 0, y: 0 })} className="grid h-11 w-11 place-items-center rounded-xl bg-white/5 text-xs text-muted">●</button>
+                      {arrow(t("يمين", "Right"), "→", step, 0)}
+                      <span />{arrow(t("تحت", "Down"), "↓", 0, -step)}<span />
+                    </div>
+                    <div className="flex-1 space-y-2 text-sm">
+                      <label className="block"><span className="font-bold">{t("يمين / يسار", "Left / right")}</span>
+                        <input dir="ltr" aria-label={t("يمين / يسار", "Left / right")} type="range" min={-100} max={100} value={Math.round(-c.x * 100)} onChange={(e) => setCrop(ei, { x: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
+                      <label className="block"><span className="font-bold">{t("فوق / تحت", "Up / down")}</span>
+                        <input dir="ltr" aria-label={t("فوق / تحت", "Up / down")} type="range" min={-100} max={100} value={Math.round(-c.y * 100)} onChange={(e) => setCrop(ei, { y: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-xs text-muted">{t("التحريك بيشتغل لما تكون الصورة أعرض أو أطول من الشكل، أو بعد التكبير.", "Moving works when the photo is wider or taller than the shape, or after zooming in.")}</p>
+                </div>
+              );
+            })()}
 
             <div className="mt-5 space-y-4">
               <label className="block">
