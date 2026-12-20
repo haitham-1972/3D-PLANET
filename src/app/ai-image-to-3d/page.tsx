@@ -7,7 +7,7 @@ import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog, lithoPrice } from "@/lib/catalog";
 import CropBox from "@/components/CropBox";
-import { NO_CROP, type LithoCrop, lithoAspect, cropFit, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
+import { NO_CROP, type LithoCrop, lithoAspect, cropFit, clampCrop, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
 import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
@@ -45,8 +45,16 @@ export default function AiImageTo3D() {
   const [cropsDeb, setCropsDeb] = useState<LithoCrop[]>(crops);
   useEffect(() => { const id = setTimeout(() => setCropsDeb(crops), 300); return () => clearTimeout(id); }, [crops]);
   const [edit, setEdit] = useState(0);
-  const setCrop = (i: number, c: Partial<LithoCrop>) => setCrops((all) => all.map((x, k) => (k === i ? {
-    z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) } : x)));
+  // keep the box on the photo (no empty bright part) unless the customer chose to show the whole photo
+  const [keepIn, setKeepIn] = useState(true);
+  const setCrop = (i: number, c: Partial<LithoCrop>, inside = keepIn) => setCrops((all) => all.map((x, k) => {
+    if (k !== i) return x;
+    const n = { z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) };
+    const src = sources[i];
+    if (!inside || !src) return n;
+    const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
+    return clampCrop(w, h, lithoAspect(shape, sizeMM), n);
+  }));
   const [stlBusy, setStlBusy] = useState(false);
   async function downloadSTL() {
     setStlBusy(true);
@@ -158,22 +166,21 @@ export default function AiImageTo3D() {
                   </>}
             </div>
           </div>
-        </div>
-
-        {/* controls */}
-        <div className="space-y-6">
-          {/* upload */}
+          {/* upload, under the model */}
           <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
             onClick={() => { replaceSlot.current = null; }}
-            className={`block cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
+            className={`mt-4 block cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
             <Icon name="image" className="mx-auto h-10 w-10 text-violet" />
             <p className="mt-2 text-lg font-black">{t("اسحب وأفلت الصور هنا", "Drag & Drop photos here")}</p>
             <p className="text-sm text-muted">JPG, PNG, WebP · {t("أو اضغط للاختيار", "or tap to choose")}</p>
             <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           </label>
-          {upErr && <p className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
+          {upErr && <p className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
+        </div>
 
+        {/* controls */}
+        <div className="space-y-6">
           {/* photo position: zoom and move */}
           {sources.some(Boolean) && (() => {
                 const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
@@ -202,11 +209,15 @@ export default function AiImageTo3D() {
                       <>
                         <CropBox src={src} aspect={aspect} crop={c} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
-                        <p className="mt-2 text-xs text-muted">{t("اسحب المربّع لتحرّك الصورة، واسحب الزوايا لتكبّر أو تصغّر. اللي جوّا المربّع هو اللي بينطبع.", "Drag the box to move it, drag a corner to resize. What is inside the box is what gets printed.")}</p>
+                        <p className="mt-2 text-xs text-muted">{t("بالماوس: اسحب المربّع لتحرّكه، ودوّر العجلة لتكبّر أو تصغّر. بالكيبورد: اكبس عالصورة، بعدين الأسهم للتحريك و + / − للحجم. اللي جوّا المربّع هو اللي بينطبع.", "Mouse: drag the box to move it, scroll the wheel to resize. Keyboard: click the photo, then arrows to move and + / − to resize. What is inside the box gets printed.")}</p>
                         <div className="mt-3 grid grid-cols-2 gap-2">
-                          <button type="button" onClick={() => setCrop(ei, NO_CROP)} className={`btn !min-h-11 text-sm ${c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{t("عبّي الشكل", "Fill the shape")}</button>
-                          <button type="button" onClick={() => { const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, cropFit(fw, fh, aspect)); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
+                          <button type="button" onClick={() => { setKeepIn(true); setCrop(ei, NO_CROP, true); }} className={`btn !min-h-11 text-sm ${c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{t("عبّي الشكل", "Fill the shape")}</button>
+                          <button type="button" onClick={() => { setKeepIn(false); const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, cropFit(fw, fh, aspect), false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
                         </div>
+                        <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
+                          <span><b>{t("خلّي المربّع على الصورة", "Keep the box on the photo")}</b><span className="block text-xs text-muted">{t("المربّع بيوقف عند حدود الصورة، ما بيطلع مكان فاضي", "The box stops at the photo's edges, no empty part")}</span></span>
+                          <input type="checkbox" checked={keepIn} onChange={(e) => { setKeepIn(e.target.checked); if (e.target.checked) setCrop(ei, c, true); }} className="h-5 w-5 accent-violet-500" />
+                        </label>
                       </>
                     )}
                     <div className="mt-4" />
@@ -233,7 +244,7 @@ export default function AiImageTo3D() {
                           <input dir="ltr" aria-label={t("فوق / تحت", "Up / down")} type="range" min={-100} max={100} value={Math.round(-c.y * 100)} onChange={(e) => setCrop(ei, { y: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
                       </div>
                     </div>
-                    <p className="mt-2 text-xs text-muted">{t("صغّر لحد 40% أو كبّر لحد 300%. إذا صغّرت أو حرّكت الصورة لبرّا حدودها، المكان الفاضي بيطلع فاتح ومضيء.", "Zoom from 40% to 300%. If you zoom out or move the photo past its edge, the empty part prints plain and bright.")}</p>
+                    <p className="mt-2 text-xs text-muted">{keepIn ? t("المربّع واقف على حدود الصورة. لتصغّر لحد 40% وتخلّي مكان فاضي، شيل علامة \"خلّي المربّع على الصورة\".", "The box stays on the photo. To zoom out to 40% with an empty margin, untick \"Keep the box on the photo\".") : t("صغّر لحد 40% أو كبّر لحد 300%. المكان الفاضي بيطلع فاتح ومضيء.", "Zoom from 40% to 300%. Any empty part prints plain and bright.")}</p>
                   </div>
                 );
               })()}

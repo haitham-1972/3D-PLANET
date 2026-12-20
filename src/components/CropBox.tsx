@@ -81,8 +81,8 @@ export default function CropBox({ src, aspect, crop, onChange, outline }: {
     const corners = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]];
     const ci = corners.findIndex(([hx, hy]) => Math.abs(px - hx) < HANDLE && Math.abs(py - hy) < HANDLE);
     const inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
-    if (ci < 0 && !inside) return;
-    e.preventDefault(); cv.current!.setPointerCapture(e.pointerId);
+    if (ci < 0 && !inside) { cv.current!.focus(); return; }
+    e.preventDefault(); cv.current!.focus(); cv.current!.setPointerCapture(e.pointerId);
     drag.current = { mode: ci >= 0 ? "corner" : "move", corner: ci, px, py, r: box, view: liveView };
     setDragging(true);
   }
@@ -103,11 +103,31 @@ export default function CropBox({ src, aspect, crop, onChange, outline }: {
     }
   }
   function up() { drag.current = null; setDragging(false); }
+  // resize around the box centre (mouse wheel, + / − keys)
+  const resize = (f: number) => onChange(cropFromRect(w, h, aspect, box.x + box.w / 2, box.y + box.h / 2, box.w * f));
+  const nudge = (dx: number, dy: number) => onChange(cropFromRect(w, h, aspect, box.x + box.w / 2 + dx * box.w, box.y + box.h / 2 + dy * box.h, box.w));
+  const latest = useRef(resize); latest.current = resize;
+  useEffect(() => {
+    // wheel needs a non-passive listener so the page does not scroll while resizing
+    const c = cv.current; if (!c) return;
+    const wheel = (e: WheelEvent) => { e.preventDefault(); latest.current(Math.exp(Math.max(-0.25, Math.min(0.25, e.deltaY * 0.0015)))); };
+    c.addEventListener("wheel", wheel, { passive: false });
+    return () => c.removeEventListener("wheel", wheel);
+  }, []);
+  function key(e: React.KeyboardEvent) {
+    const s = e.shiftKey ? 0.1 : 0.02;
+    const k = e.key;
+    if (k === "ArrowLeft") nudge(-s, 0); else if (k === "ArrowRight") nudge(s, 0);
+    else if (k === "ArrowUp") nudge(0, -s); else if (k === "ArrowDown") nudge(0, s);
+    else if (k === "+" || k === "=") resize(1 / 1.05); else if (k === "-" || k === "_") resize(1.05);
+    else return;
+    e.preventDefault();
+  }
 
   return (
-    <div ref={wrap} className="overflow-hidden rounded-2xl border border-line">
+    <div ref={wrap} className="overflow-hidden rounded-2xl border border-line focus-within:border-violet">
       <canvas ref={cv} style={{ width: cssW, height: H, touchAction: "none", cursor: dragging ? "grabbing" : "grab" }}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="crop box" />
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key} tabIndex={0} aria-label="crop box" className="outline-none" />
     </div>
   );
 }

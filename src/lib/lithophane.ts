@@ -42,6 +42,12 @@ export function cropFromRect(w: number, h: number, aspect: number, cx: number, c
   const cl = (v: number) => Math.min(1, Math.max(-1, v));
   return { z, x: cl((2 * (cx - w / 2)) / tx), y: cl((-2 * (cy - h / 2)) / ty) };
 }
+/** Keep the photo area on the photo: no empty (bright) part. Box at most as big as the photo allows. */
+export function clampCrop(w: number, h: number, aspect: number, c: LithoCrop): LithoCrop {
+  const [sx, sy, sw, sh] = cropRect(w, h, aspect, { ...c, z: Math.max(1, c.z) });
+  const cx = Math.min(w - sw / 2, Math.max(sw / 2, sx + sw / 2)), cy = Math.min(h - sh / 2, Math.max(sh / 2, sy + sh / 2));
+  return cropFromRect(w, h, aspect, cx, cy, sw);
+}
 /** Crop that shows the whole photo inside the print (zoomed out, centred). */
 export function cropFit(w: number, h: number, aspect: number): LithoCrop {
   const bw = Math.min(w, h * aspect);
