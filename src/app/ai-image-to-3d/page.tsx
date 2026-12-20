@@ -158,6 +158,22 @@ export default function AiImageTo3D() {
                   </>}
             </div>
           </div>
+        </div>
+
+        {/* controls */}
+        <div className="space-y-6">
+          {/* upload */}
+          <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
+            onClick={() => { replaceSlot.current = null; }}
+            className={`block cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
+            <Icon name="image" className="mx-auto h-10 w-10 text-violet" />
+            <p className="mt-2 text-lg font-black">{t("اسحب وأفلت الصور هنا", "Drag & Drop photos here")}</p>
+            <p className="text-sm text-muted">JPG, PNG, WebP · {t("أو اضغط للاختيار", "or tap to choose")}</p>
+            <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          </label>
+          {upErr && <p className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
+
           {/* photo position: zoom and move */}
           {sources.some(Boolean) && (() => {
                 const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
@@ -170,7 +186,7 @@ export default function AiImageTo3D() {
                     className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-white/5 text-lg font-black hover:border-violet">{icon}</button>
                 );
                 return (
-                  <div className="mt-4 rounded-3xl border border-violet/40 bg-card p-4">
+                  <div className="rounded-3xl border border-violet/40 bg-card p-4">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <b>{t("مكان الصورة", "Photo position")}</b>
                       {slots > 1 && (
@@ -221,57 +237,6 @@ export default function AiImageTo3D() {
                   </div>
                 );
               })()}
-        </div>
-
-        {/* controls */}
-        <div className="space-y-6">
-          {/* upload */}
-          <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-            onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
-            onClick={() => { replaceSlot.current = null; }}
-            className={`block cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
-            <Icon name="image" className="mx-auto h-10 w-10 text-violet" />
-            <p className="mt-2 text-lg font-black">{t("اسحب وأفلت الصور هنا", "Drag & Drop photos here")}</p>
-            <p className="text-sm text-muted">JPG, PNG, WebP · {t("أو اضغط للاختيار", "or tap to choose")}</p>
-            <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
-          </label>
-          {upErr && <p className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
-
-          {/* shape: picture cards */}
-          <div>
-            <h2 className="mb-2 font-black">{t("1. اختار الشكل", "1. Choose shape")}</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {SHAPES.map((sh) => (
-                <button key={sh.id} onClick={() => setShape(sh.id)}
-                  className={`group overflow-hidden rounded-2xl border text-start transition ${shape === sh.id ? "border-violet ring-2 ring-violet" : "border-line hover:border-violet/60"}`}>
-                  <span className="relative block aspect-square overflow-hidden bg-[#07081a]">
-                    <img src={`/litho/${sh.id}.webp`} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" /> {/* eslint-disable-line @next/next/no-img-element */}
-                    {shape === sh.id && <span className="absolute top-1.5 start-1.5 grid h-6 w-6 place-items-center rounded-full grad"><Icon name="check" className="h-3.5 w-3.5 text-white" /></span>}
-                  </span>
-                  <span className="block px-2 py-1.5">
-                    <b className="block text-sm">{t(sh.ar, sh.en)}</b>
-                    <span className="text-xs text-muted">{t("من", "from")} {aed(lithoPrice(settings, "s"))}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* size */}
-          <div>
-            <h2 className="mb-2 font-black">{t("2. اختار القياس", "2. Choose size")}</h2>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {LITHO_SIZES.map((z) => (
-                <button key={z.id} onClick={() => setSize(z.id)}
-                  className={`rounded-xl border px-2 py-2.5 text-center ${size === z.id ? "border-violet bg-violet/20" : "border-line bg-white/5"}`}>
-                  <b className="block">{t(z.ar, z.en)}</b>
-                  <span className="block text-sm text-muted" dir="ltr">{z.cm} cm</span>
-                  <span className="mt-0.5 block font-black text-cyan">{aed(lithoPrice(settings, z.id))}</span>
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-sm text-muted">{p(lithoDims(shape, sizeMM))}</p>
-          </div>
 
           {/* lamp configurator */}
           <div className="rounded-3xl border border-line bg-card p-5">
@@ -315,6 +280,42 @@ export default function AiImageTo3D() {
                 <span className="chip grad text-white"><Icon name="lock" className="h-3.5 w-3.5" />{t("ناعمة", "Fine")} · {p(QUALITY)}</span>
               </div>
             </div>
+          </div>
+
+          {/* shape: picture cards */}
+          <div>
+            <h2 className="mb-2 font-black">{t("1. اختار الشكل", "1. Choose shape")}</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {SHAPES.map((sh) => (
+                <button key={sh.id} onClick={() => setShape(sh.id)}
+                  className={`group overflow-hidden rounded-2xl border text-start transition ${shape === sh.id ? "border-violet ring-2 ring-violet" : "border-line hover:border-violet/60"}`}>
+                  <span className="relative block aspect-square overflow-hidden bg-[#07081a]">
+                    <img src={`/litho/${sh.id}.webp`} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" /> {/* eslint-disable-line @next/next/no-img-element */}
+                    {shape === sh.id && <span className="absolute top-1.5 start-1.5 grid h-6 w-6 place-items-center rounded-full grad"><Icon name="check" className="h-3.5 w-3.5 text-white" /></span>}
+                  </span>
+                  <span className="block px-2 py-1.5">
+                    <b className="block text-sm">{t(sh.ar, sh.en)}</b>
+                    <span className="text-xs text-muted">{t("من", "from")} {aed(lithoPrice(settings, "s"))}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* size */}
+          <div>
+            <h2 className="mb-2 font-black">{t("2. اختار القياس", "2. Choose size")}</h2>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {LITHO_SIZES.map((z) => (
+                <button key={z.id} onClick={() => setSize(z.id)}
+                  className={`rounded-xl border px-2 py-2.5 text-center ${size === z.id ? "border-violet bg-violet/20" : "border-line bg-white/5"}`}>
+                  <b className="block">{t(z.ar, z.en)}</b>
+                  <span className="block text-sm text-muted" dir="ltr">{z.cm} cm</span>
+                  <span className="mt-0.5 block font-black text-cyan">{aed(lithoPrice(settings, z.id))}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-sm text-muted">{p(lithoDims(shape, sizeMM))}</p>
           </div>
 
           {/* STL */}
