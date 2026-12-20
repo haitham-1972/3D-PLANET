@@ -87,6 +87,7 @@ export default function AiImageTo3D() {
     } finally { setStlBusy(false); }
   }
   const [side, setSide] = useState(0);
+  useEffect(() => { setSide(edit); }, [edit]); // the 3D model shows the side picked above the crop box
   const [panel, setPanel] = useState<THREE.BufferGeometry | null>(null);
   const samples = useMemo(() => (faces.length ? [0, 1, 2, 3].map((i) => sampleImage(i)) : []), [faces.length]);
   const dimsIdx = Math.max(0, sources.findIndex(Boolean));
@@ -162,19 +163,22 @@ export default function AiImageTo3D() {
         {/* preview, with the photo position controls right under the model */}
         <div className="lg:self-start">
           <div className="overflow-hidden rounded-3xl border border-line bg-[#07081a]">
-            <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
               <div className="flex gap-1 rounded-full bg-white/5 p-1 text-sm">
                 {([["lit", t("معاينة مضاءة", "Lit preview")], ["model", t("المجسم 3D", "3D model")]] as const).map(([v, l]) => (
                   <button key={v} onClick={() => setView(v)} className={`min-h-9 rounded-full px-3 font-bold ${view === v ? "bg-violet text-white" : "text-muted"}`}>{l}</button>
                 ))}
               </div>
-              {view === "model" && slots > 1 && (
-                <div className="flex gap-1">
-                  {[0, 1, 2, 3].map((i) => (
-                    <button key={i} onClick={() => setSide(i)} aria-label={t(`الجانب ${i + 1}`, `Side ${i + 1}`)} className={`h-9 w-9 rounded-full text-sm font-black ${side === i ? "grad text-white" : "bg-white/5 text-muted"}`}>{i + 1}</button>
-                  ))}
-                </div>
-              )}
+              {/* sizes, right in the preview header */}
+              <div className="flex flex-wrap gap-1">
+                {LITHO_SIZES.map((z) => (
+                  <button key={z.id} type="button" onClick={() => setSize(z.id)}
+                    className={`rounded-xl border px-2 py-1 text-center leading-tight ${size === z.id ? "border-violet bg-violet/20" : "border-line bg-white/5"}`}>
+                    <b className="block text-xs">{t(z.ar, z.en)} <span className="font-normal text-muted" dir="ltr">{z.cm} cm</span></b>
+                    <span className="block text-xs font-black text-cyan">{aed(lithoPrice(settings, z.id))}</span>
+                  </button>
+                ))}
+              </div>
             </div>
             {view === "lit"
               ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} crops={cropsOut} boost={boost} sizeMM={sizeMM} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
