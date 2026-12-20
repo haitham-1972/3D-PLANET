@@ -264,11 +264,6 @@ export default function AiImageTo3D() {
                         </div>
                         <CropBox src={src} aspect={aspect} crop={c} free={free} follow={freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
-                        <p className="mt-2 text-xs text-muted">{!free
-                          ? t("المربّع بشكل وجه المجسم: اسحب الزوايا لتكبّر أو تصغّر، واسحب من جوّا لتحرّك. الصورة بتعبّي الوجه بدون مطّ.", "The box has the face's shape: drag corners to resize, inside to move. The photo fills the face without stretching.")
-                          : freeShape
-                          ? t("المربّع بيصير مستطيل بأي شكل. البرواز بياخد شكل المربّع، واللي جوّاه بيعبّي الواجهة كلها.", "The box can be any rectangle. The frame takes its shape and what is inside fills the whole face.")
-                          : t("المربّع بيصير مستطيل بأي شكل، واللي جوّاه بيتمدّد ليعبّي الوجه كلّه. إذا شكل المستطيل غير عن شكل الوجه، الصورة بتنمطّ شوي (أعرض أو أطول). لصورة بلا مطّ، طفّي القص الحر.", "The box can be any rectangle; what is inside is stretched over the whole face. If its shape differs from the face, the photo stretches a little. Turn free crop off for no stretching.")}</p>
                       </>
                     )}
                   </div>
@@ -293,7 +288,6 @@ export default function AiImageTo3D() {
                         <span className="mb-1 flex justify-between font-bold"><span>{t("إضاءة الصورة", "Image brightness")}</span><span dir="ltr">{adj.bri >= 0 ? "+" : ""}{adj.bri.toFixed(2)}</span></span>
                         <input dir="ltr" type="range" min={-50} max={50} value={Math.round(adj.bri * 100)} onChange={(e) => setAdj((a) => ({ ...a, bri: +e.target.value / 100 }))} className="w-full accent-violet-500" />
                       </label>
-                      <p className="mt-2 text-xs text-muted">{t("الصورة الأفتح بتطلع أرق وبيمرق منها ضو أكتر. التعديل بيمشي على كل الصور.", "Lighter means thinner plastic and more light through. Applies to all photos.")}</p>
           </div>
 
           {/* size */}
