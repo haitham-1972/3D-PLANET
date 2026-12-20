@@ -271,23 +271,25 @@ export default function AiImageTo3D() {
               })()}
 
           {/* picture adjustments */}
-          <div className="rounded-3xl border border-line bg-card p-5">
-            <div className="mb-3 flex items-center justify-between gap-2">
-                        <h2 className="font-black">{t("تعديل الصورة", "Image adjustments")}</h2>
-                        <button type="button" onClick={() => setAdj(NO_ADJUST)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
-                      </div>
-                      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-3">
-                        <input type="checkbox" checked={adj.inv} onChange={(e) => setAdj((a) => ({ ...a, inv: e.target.checked }))} className="h-5 w-5 accent-violet-500" />
-                        <span className="font-bold">{t("اعكس الألوان (أبيض ↔ أسود)", "Invert grayscale")}</span>
-                      </label>
-                      <label className="mt-4 block">
-                        <span className="mb-1 flex justify-between font-bold"><span>{t("تباين الصورة", "Image contrast")}</span><span dir="ltr">{adj.con.toFixed(2)}</span></span>
-                        <input dir="ltr" type="range" min={20} max={200} value={Math.round(adj.con * 100)} onChange={(e) => setAdj((a) => ({ ...a, con: +e.target.value / 100 }))} className="w-full accent-violet-500" />
-                      </label>
-                      <label className="mt-4 block">
-                        <span className="mb-1 flex justify-between font-bold"><span>{t("إضاءة الصورة", "Image brightness")}</span><span dir="ltr">{adj.bri >= 0 ? "+" : ""}{adj.bri.toFixed(2)}</span></span>
-                        <input dir="ltr" type="range" min={-50} max={50} value={Math.round(adj.bri * 100)} onChange={(e) => setAdj((a) => ({ ...a, bri: +e.target.value / 100 }))} className="w-full accent-violet-500" />
-                      </label>
+          <div className="rounded-3xl border border-line bg-card px-5 py-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <h2 className="font-black">{t("تعديل الصورة", "Image adjustments")}</h2>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" checked={adj.inv} onChange={(e) => setAdj((a) => ({ ...a, inv: e.target.checked }))} className="h-5 w-5 accent-violet-500" />
+                <span className="text-sm font-bold">{t("اعكس الألوان (أبيض ↔ أسود)", "Invert grayscale")}</span>
+              </label>
+              <button type="button" onClick={() => setAdj(NO_ADJUST)} className="ms-auto text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
+            </div>
+            <label className="mt-3 flex items-center gap-3">
+              <span className="w-24 shrink-0 text-sm font-bold">{t("تباين الصورة", "Image contrast")}</span>
+              <input dir="ltr" type="range" min={20} max={200} value={Math.round(adj.con * 100)} onChange={(e) => setAdj((a) => ({ ...a, con: +e.target.value / 100 }))} className="min-w-0 flex-1 accent-violet-500" />
+              <span dir="ltr" className="w-12 shrink-0 text-end text-sm font-bold">{adj.con.toFixed(2)}</span>
+            </label>
+            <label className="mt-2 flex items-center gap-3">
+              <span className="w-24 shrink-0 text-sm font-bold">{t("إضاءة الصورة", "Image brightness")}</span>
+              <input dir="ltr" type="range" min={-50} max={50} value={Math.round(adj.bri * 100)} onChange={(e) => setAdj((a) => ({ ...a, bri: +e.target.value / 100 }))} className="min-w-0 flex-1 accent-violet-500" />
+              <span dir="ltr" className="w-12 shrink-0 text-end text-sm font-bold">{adj.bri >= 0 ? "+" : ""}{adj.bri.toFixed(2)}</span>
+            </label>
           </div>
 
           {/* size */}
