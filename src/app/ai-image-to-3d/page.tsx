@@ -188,7 +188,18 @@ export default function AiImageTo3D() {
                   </>}
             </div>
           </div>
-          {/* light, contrast boost, detail: under the model */}
+          {/* upload, under the model */}
+          <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
+            onClick={() => { replaceSlot.current = null; }}
+            className={`mt-4 block cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
+            <Icon name="image" className="mx-auto h-10 w-10 text-violet" />
+            <p className="mt-2 text-lg font-black">{t("اسحب وأفلت الصور هنا", "Drag & Drop photos here")}</p>
+            <p className="text-sm text-muted">JPG, PNG, WebP · {t("أو اضغط للاختيار", "or tap to choose")}</p>
+            <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          </label>
+          {upErr && <p className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
+          {/* light, contrast boost, detail: under the drop zone */}
           <div className="mt-4 space-y-4 rounded-3xl border border-line bg-card p-5">
             <label className="block">
               <span className="mb-1 flex justify-between font-bold"><span>{t("الإضاءة من الخلف", "Lit from behind")}</span><span dir="ltr">{lit}%</span></span>
@@ -205,17 +216,6 @@ export default function AiImageTo3D() {
               <span className="chip grad text-white"><Icon name="lock" className="h-3.5 w-3.5" />{t("ناعمة", "Fine")} · {p(QUALITY)}</span>
             </div>
           </div>
-          {/* upload, under the model */}
-          <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-            onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
-            onClick={() => { replaceSlot.current = null; }}
-            className={`mt-4 block cursor-pointer rounded-3xl border-2 border-dashed p-6 text-center transition ${drag ? "border-cyan bg-cyan/10" : "border-line bg-card hover:border-violet"}`}>
-            <Icon name="image" className="mx-auto h-10 w-10 text-violet" />
-            <p className="mt-2 text-lg font-black">{t("اسحب وأفلت الصور هنا", "Drag & Drop photos here")}</p>
-            <p className="text-sm text-muted">JPG, PNG, WebP · {t("أو اضغط للاختيار", "or tap to choose")}</p>
-            <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
-          </label>
-          {upErr && <p className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
           <div className="mt-6">
           {/* shape: picture cards */}
           <div>
@@ -291,10 +291,14 @@ export default function AiImageTo3D() {
                           : t("المربّع بيصير مستطيل بأي شكل، واللي جوّاه بيتمدّد ليعبّي الوجه كلّه. إذا شكل المستطيل غير عن شكل الوجه، الصورة بتنمطّ شوي (أعرض أو أطول). لصورة بلا مطّ، طفّي القص الحر.", "The box can be any rectangle; what is inside is stretched over the whole face. If its shape differs from the face, the photo stretches a little. Turn free crop off for no stretching.")}</p>
                       </>
                     )}
-                    {/* picture adjustments, right under the crop buttons */}
-                    <div className="mt-4 border-t border-line pt-4">
-                      <div className="mb-3 flex items-center justify-between gap-2">
-                        <b>{t("تعديل الصورة", "Image adjustments")}</b>
+                  </div>
+                );
+              })()}
+
+          {/* picture adjustments */}
+          <div className="rounded-3xl border border-line bg-card p-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+                        <h2 className="font-black">{t("تعديل الصورة", "Image adjustments")}</h2>
                         <button type="button" onClick={() => setAdj(NO_ADJUST)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
                       </div>
                       <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-3">
@@ -310,10 +314,7 @@ export default function AiImageTo3D() {
                         <input dir="ltr" type="range" min={-50} max={50} value={Math.round(adj.bri * 100)} onChange={(e) => setAdj((a) => ({ ...a, bri: +e.target.value / 100 }))} className="w-full accent-violet-500" />
                       </label>
                       <p className="mt-2 text-xs text-muted">{t("الصورة الأفتح بتطلع أرق وبيمرق منها ضو أكتر. التعديل بيمشي على كل الصور.", "Lighter means thinner plastic and more light through. Applies to all photos.")}</p>
-                    </div>
-                  </div>
-                );
-              })()}
+          </div>
 
           {/* size */}
           <div>

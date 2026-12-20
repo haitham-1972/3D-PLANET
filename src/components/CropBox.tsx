@@ -167,6 +167,10 @@ export default function CropBox({ src, aspect: shapeAspect, crop: saved, onChang
           title="اسحب الزوايا لتغيّر حجم المربّع، واسحب من جوّا المربّع لتحرّكه · Drag a corner to resize, drag inside to move"
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key} tabIndex={0} aria-label="crop box" data-sel={`${Math.max(0, shown.w)} × ${Math.max(0, shown.h)} px`} data-box={(() => { const b = toScreen(box); return [b.x, b.y, b.w, b.h].map(Math.round).join(","); })()} className="outline-none" />
       </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
+        <div className="rounded-xl bg-white/5 px-3 py-2"><span className="block text-xs text-muted">التحديد · Selection</span><b dir="ltr">{Math.max(0, shown.w)} × {Math.max(0, shown.h)} px</b></div>
+        <div className="rounded-xl bg-white/5 px-3 py-2"><span className="block text-xs text-muted">الصورة · Photo</span><b dir="ltr">{w} × {h} px</b></div>
+      </div>
     </div>
   );
 }
