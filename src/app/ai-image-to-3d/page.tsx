@@ -163,21 +163,31 @@ export default function AiImageTo3D() {
         {/* preview, with the photo position controls right under the model */}
         <div className="lg:self-start">
           <div className="overflow-hidden rounded-3xl border border-line bg-[#07081a]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-              <div className="flex gap-1 rounded-full bg-white/5 p-1 text-sm">
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2 lg:flex-nowrap">
+              <div className="flex shrink-0 gap-1 rounded-full bg-white/5 p-0.5 text-sm">
                 {([["lit", t("معاينة مضاءة", "Lit preview")], ["model", t("المجسم 3D", "3D model")]] as const).map(([v, l]) => (
-                  <button key={v} onClick={() => setView(v)} className={`min-h-9 rounded-full px-3 font-bold ${view === v ? "bg-violet text-white" : "text-muted"}`}>{l}</button>
+                  <button key={v} onClick={() => setView(v)} className={`min-h-9 rounded-full px-2.5 font-bold ${view === v ? "bg-violet text-white" : "text-muted"}`}>{l}</button>
                 ))}
               </div>
-              {/* sizes, right in the preview header */}
-              <div className="flex flex-wrap gap-1">
+              {/* sizes, then the pay button, right in the preview header */}
+              <div className="flex flex-1 flex-wrap items-center gap-1 lg:flex-nowrap">
                 {LITHO_SIZES.map((z) => (
                   <button key={z.id} type="button" onClick={() => setSize(z.id)}
-                    className={`rounded-xl border px-2 py-1 text-center leading-tight ${size === z.id ? "border-violet bg-violet/20" : "border-line bg-white/5"}`}>
-                    <b className="block text-xs">{t(z.ar, z.en)} <span className="font-normal text-muted" dir="ltr">{z.cm} cm</span></b>
-                    <span className="block text-xs font-black text-cyan">{aed(lithoPrice(settings, z.id))}</span>
+                    className={`rounded-xl border px-1.5 py-1 text-center leading-tight ${size === z.id ? "border-violet bg-violet/20" : "border-line bg-white/5"}`}>
+                    <b className="block text-xs">{t(z.ar, z.en)}</b>
+                    <span className="block text-[11px] text-muted" dir="ltr">{z.cm} cm</span>
+                    <span className="block whitespace-nowrap text-xs font-black text-cyan">{aed(lithoPrice(settings, z.id))}</span>
                   </button>
                 ))}
+                <button id="litho-pay" type="button" className="btn btn-primary ms-auto !min-h-10 shrink-0 whitespace-nowrap !px-2.5 text-sm" disabled={filled === 0}
+                  onClick={() => {
+                  const shapeName = SHAPES.find((s) => s.id === shape)!;
+                  add({ kind: "lithophane", name: { ar: `ليثوفين ${shapeName.ar} · ${sizeMM / 10} سم`, en: `Lithophane ${shapeName.en} · ${sizeMM / 10} cm` }, price: LITHOPHANE_PRICE,
+                    details: [{ ar: `${lithoDims(shape, sizeMM, dimsRect).ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}${adj.inv || adj.con !== 1 || adj.bri !== 0 ? ` · تعديل الصورة: ${adj.inv ? "معكوسة، " : ""}تباين ${adj.con.toFixed(2)}، إضاءة ${adj.bri.toFixed(2)}` : ""}`, en: `${lithoDims(shape, sizeMM, dimsRect).en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}${adj.inv || adj.con !== 1 || adj.bri !== 0 ? ` · adjust: ${adj.inv ? "inverted, " : ""}contrast ${adj.con.toFixed(2)}, brightness ${adj.bri.toFixed(2)}` : ""}` }] });
+                  go("/checkout", router.push);
+                  }}>
+                  <Icon name="lock" className="h-4 w-4" />{t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`)}
+                </button>
               </div>
             </div>
             {view === "lit"
@@ -203,23 +213,6 @@ export default function AiImageTo3D() {
             <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           </label>
           {upErr && <p className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
-          {/* light, contrast boost, detail: under the drop zone */}
-          <div className="mt-4 space-y-4 rounded-3xl border border-line bg-card p-5">
-            <label className="block">
-              <span className="mb-1 flex justify-between font-bold"><span>{t("الإضاءة من الخلف", "Lit from behind")}</span><span dir="ltr">{lit}%</span></span>
-              <input type="range" min={0} max={100} value={lit} onChange={(e) => setLit(+e.target.value)} className="w-full accent-violet-500" />
-            </label>
-            <label className="flex min-h-11 cursor-pointer items-center justify-between rounded-xl bg-white/5 px-3">
-              <span className="font-bold">{t("تعزيز التباين", "Boost contrast")}</span>
-              <button role="switch" aria-checked={boost} onClick={() => setBoost((b) => !b)} className={`relative h-7 w-12 rounded-full transition ${boost ? "grad" : "bg-white/20"}`}>
-                <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${boost ? "start-6" : "start-1"}`} />
-              </button>
-            </label>
-            <div className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2.5">
-              <span className="font-bold">{t("الدقة", "Detail")}</span>
-              <span className="chip grad text-white"><Icon name="lock" className="h-3.5 w-3.5" />{t("ناعمة", "Fine")} · {p(QUALITY)}</span>
-            </div>
-          </div>
           <div className="mt-6">
           {/* shape: picture cards */}
           <div>
@@ -292,20 +285,18 @@ export default function AiImageTo3D() {
             </label>
           </div>
 
-          {/* size */}
-          <div>
-            <h2 className="mb-2 font-black">{t("2. اختار القياس", "2. Choose size")}</h2>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {LITHO_SIZES.map((z) => (
-                <button key={z.id} onClick={() => setSize(z.id)}
-                  className={`rounded-xl border px-2 py-2.5 text-center ${size === z.id ? "border-violet bg-violet/20" : "border-line bg-white/5"}`}>
-                  <b className="block">{t(z.ar, z.en)}</b>
-                  <span className="block text-sm text-muted" dir="ltr">{z.cm} cm</span>
-                  <span className="mt-0.5 block font-black text-cyan">{aed(lithoPrice(settings, z.id))}</span>
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-sm text-muted">{p(lithoDims(shape, sizeMM, dimsRect))}</p>
+          {/* light and contrast boost, under the picture adjustments */}
+          <div className="space-y-4 rounded-3xl border border-line bg-card p-5">
+            <label className="block">
+              <span className="mb-1 flex justify-between font-bold"><span>{t("الإضاءة من الخلف", "Lit from behind")}</span><span dir="ltr">{lit}%</span></span>
+              <input type="range" min={0} max={100} value={lit} onChange={(e) => setLit(+e.target.value)} className="w-full accent-violet-500" />
+            </label>
+            <label className="flex min-h-11 cursor-pointer items-center justify-between rounded-xl bg-white/5 px-3">
+              <span className="font-bold">{t("تعزيز التباين", "Boost contrast")}</span>
+              <button role="switch" aria-checked={boost} onClick={() => setBoost((b) => !b)} className={`relative h-7 w-12 rounded-full transition ${boost ? "grad" : "bg-white/20"}`}>
+                <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${boost ? "start-6" : "start-1"}`} />
+              </button>
+            </label>
           </div>
 
           {/* STL */}
@@ -314,26 +305,6 @@ export default function AiImageTo3D() {
             {stlBusy ? t("عم نجهّز ملف STL…", "Preparing STL…") : shape === "lamp" ? t("حوّل لـ STL ونزّل (4 ملفات)", "Convert to STL and download (4 files)") : t("حوّل لـ STL ونزّل", "Convert to STL and download")}
           </button>
 
-          {/* price */}
-          <div className="rounded-3xl border border-violet/50 bg-card p-5">
-            <div className="flex items-end justify-between">
-              <div>
-                <div className="text-sm text-muted">{t("السعر شامل الضريبة", "Price, includes VAT")}</div>
-                <div className="text-3xl font-black">{aed(LITHOPHANE_PRICE)}</div>
-              </div>
-              <button id="litho-pay" className="btn btn-primary text-lg" disabled={filled === 0}
-                onClick={() => {
-                  const shapeName = SHAPES.find((s) => s.id === shape)!;
-                  add({ kind: "lithophane", name: { ar: `ليثوفين ${shapeName.ar} · ${sizeMM / 10} سم`, en: `Lithophane ${shapeName.en} · ${sizeMM / 10} cm` }, price: LITHOPHANE_PRICE,
-                    details: [{ ar: `${lithoDims(shape, sizeMM, dimsRect).ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}${adj.inv || adj.con !== 1 || adj.bri !== 0 ? ` · تعديل الصورة: ${adj.inv ? "معكوسة، " : ""}تباين ${adj.con.toFixed(2)}، إضاءة ${adj.bri.toFixed(2)}` : ""}`, en: `${lithoDims(shape, sizeMM, dimsRect).en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}${adj.inv || adj.con !== 1 || adj.bri !== 0 ? ` · adjust: ${adj.inv ? "inverted, " : ""}contrast ${adj.con.toFixed(2)}, brightness ${adj.bri.toFixed(2)}` : ""}` }] });
-                  go("/checkout", router.push);
-                }}>
-                <Icon name="lock" />{t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`)}
-              </button>
-            </div>
-            {filled === 0 && <p className="mt-2 text-sm text-muted">{t("المعاينة بصور تجريبية. ارفع صورك للمتابعة.", "Preview uses sample photos. Upload yours to continue.")}</p>}
-            {shape === "lamp" && filled > 0 && filled < 4 && <p className="mt-2 text-sm text-amber-200">{t(`رفعت ${filled} من 4. الجوانب الفاضية بتتطبع بنفس أول صورة إذا ما رفعت غيرها.`, `${filled} of 4 uploaded. Empty sides use your first photo unless you add more.`)}</p>}
-          </div>
         </div>
       </div>
 
