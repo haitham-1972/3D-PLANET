@@ -216,6 +216,27 @@ export default function AiImageTo3D() {
             <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           </label>
           {upErr && <p className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
+          <div className="mt-6">
+          {/* shape: picture cards */}
+          <div>
+            <h2 className="mb-2 font-black">{t("1. اختار الشكل", "1. Choose shape")}</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {SHAPES.map((sh) => (
+                <button key={sh.id} onClick={() => setShape(sh.id)}
+                  className={`group overflow-hidden rounded-2xl border text-start transition ${shape === sh.id ? "border-violet ring-2 ring-violet" : "border-line hover:border-violet/60"}`}>
+                  <span className="relative block aspect-square overflow-hidden bg-[#07081a]">
+                    <img src={`/litho/${sh.id}.webp`} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" /> {/* eslint-disable-line @next/next/no-img-element */}
+                    {shape === sh.id && <span className="absolute top-1.5 start-1.5 grid h-6 w-6 place-items-center rounded-full grad"><Icon name="check" className="h-3.5 w-3.5 text-white" /></span>}
+                  </span>
+                  <span className="block px-2 py-1.5">
+                    <b className="block text-sm">{t(sh.ar, sh.en)}</b>
+                    <span className="text-xs text-muted">{t("من", "from")} {aed(lithoPrice(settings, "s"))}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+          </div>
         </div>
 
         {/* controls */}
@@ -231,9 +252,22 @@ export default function AiImageTo3D() {
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <b>{t("مكان الصورة", "Photo position")}</b>
                       {slots > 1 && (
-                        <div className="flex gap-1">
+                        <div className="flex gap-2">
                           {[0, 1, 2, 3].map((i) => (
-                            <button key={i} type="button" onClick={() => setEdit(i)} className={`h-8 min-w-8 rounded-full px-2 text-sm font-black ${ei === i ? "grad text-white" : "bg-white/5 text-muted"}`}>{i + 1}</button>
+                            <div key={i} className="relative">
+                              <button type="button" aria-label={t(`الجانب ${i + 1}`, `Side ${i + 1}`)} title={sources[i] ? t(`الجانب ${i + 1}`, `Side ${i + 1}`) : t("أضف صورة لهالجانب", "Add a photo for this side")}
+                                onClick={() => { setEdit(i); if (!sources[i]) { replaceSlot.current = i; fileInput.current?.click(); } }}
+                                className={`relative block h-14 w-14 overflow-hidden rounded-xl border-2 bg-black ${ei === i ? "border-violet" : "border-line"}`}>
+                                <canvas ref={(el) => { thumbs.current[i] = el; }} className="h-full w-full" />
+                                {!sources[i] && <span className="absolute inset-0 grid place-items-center bg-black/60"><Icon name="upload" className="h-4 w-4" /></span>}
+                                <span className="absolute bottom-0.5 start-1 text-[11px] font-black drop-shadow">{i + 1}</span>
+                              </button>
+                              {sources[i] && (
+                                <button type="button" aria-label={t("احذف الصورة", "Remove photo")}
+                                  onClick={() => { setSources((x) => x.map((v, k) => (k === i ? null : v))); setNames((n) => n.map((v, k) => (k === i ? "" : v))); }}
+                                  className="absolute -top-1.5 -end-1.5 grid h-6 w-6 place-items-center rounded-full bg-black/80 hover:bg-red-500/80"><Icon name="x" className="h-3 w-3" /></button>
+                              )}
+                            </div>
                           ))}
                         </div>
                       )}
@@ -280,54 +314,6 @@ export default function AiImageTo3D() {
                   </div>
                 );
               })()}
-
-          {/* lamp configurator */}
-          <div className="rounded-3xl border border-line bg-card p-5">
-            <h2 className="font-black">{shape === "lamp" ? t("مصباح ليثوفين مكعب", "Lamp Lithophane Configurator") : t(`ليثوفين ${SHAPES.find((s) => s.id === shape)!.ar}`, `${SHAPES.find((s) => s.id === shape)!.en} lithophane`)}</h2>
-            {shape === "lamp" && (
-              <p className="mt-1 text-sm text-muted" dir="auto">
-                {t(`مصباح مكعب · 4 جوانب · صورة لكل جانب · ${LITHO.side} مم لكل جانب · إطار ${LITHO.rim} مم · أرق نقطة ${LITHO.thinnest} مم`, `Cube Lamp · 4 sides · one photo per side · ${LITHO.side}mm each · Rim ${LITHO.rim}mm · Thinnest ${LITHO.thinnest}mm`)}
-              </p>
-            )}
-            <div className={`mt-4 grid gap-3 ${slots > 1 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2"}`}>
-              {Array.from({ length: slots }, (_, i) => (
-                <button key={i} onClick={() => { replaceSlot.current = i; fileInput.current?.click(); }} className="group text-start">
-                  <div className="relative aspect-square overflow-hidden rounded-2xl border border-line bg-black">
-                    <canvas ref={(el) => { thumbs.current[i] = el; }} className="h-full w-full" />
-                    {!sources[i] && <span className="absolute inset-0 grid place-items-center bg-black/55 text-sm font-bold"><span className="flex items-center gap-1"><Icon name="upload" className="h-4 w-4" />{t("أضف صورة", "Add photo")}</span></span>}
-                    {sources[i] && (
-                      <span role="button" tabIndex={0} aria-label={t("احذف الصورة", "Remove photo")}
-                        onClick={(e) => { e.stopPropagation(); setSources((s) => s.map((x, k) => (k === i ? null : x))); setNames((n) => n.map((x, k) => (k === i ? "" : x))); }}
-                        className="absolute top-1.5 end-1.5 grid h-8 w-8 place-items-center rounded-full bg-black/70 hover:bg-red-500/80"><Icon name="x" className="h-4 w-4" /></span>
-                    )}
-                  </div>
-                  <div className="mt-1 truncate text-xs font-bold">{slots > 1 ? t(`الجانب ${i + 1}`, `Side ${i + 1}`) : t("الصورة", "Photo")} {names[i] && <span className="text-muted">· {names[i]}</span>}</div>
-                </button>
-              ))}
-            </div>
-
-
-          </div>
-
-          {/* shape: picture cards */}
-          <div>
-            <h2 className="mb-2 font-black">{t("1. اختار الشكل", "1. Choose shape")}</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {SHAPES.map((sh) => (
-                <button key={sh.id} onClick={() => setShape(sh.id)}
-                  className={`group overflow-hidden rounded-2xl border text-start transition ${shape === sh.id ? "border-violet ring-2 ring-violet" : "border-line hover:border-violet/60"}`}>
-                  <span className="relative block aspect-square overflow-hidden bg-[#07081a]">
-                    <img src={`/litho/${sh.id}.webp`} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" /> {/* eslint-disable-line @next/next/no-img-element */}
-                    {shape === sh.id && <span className="absolute top-1.5 start-1.5 grid h-6 w-6 place-items-center rounded-full grad"><Icon name="check" className="h-3.5 w-3.5 text-white" /></span>}
-                  </span>
-                  <span className="block px-2 py-1.5">
-                    <b className="block text-sm">{t(sh.ar, sh.en)}</b>
-                    <span className="text-xs text-muted">{t("من", "from")} {aed(lithoPrice(settings, "s"))}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
 
           {/* size */}
           <div>
