@@ -188,6 +188,23 @@ export default function AiImageTo3D() {
                   </>}
             </div>
           </div>
+          {/* light, contrast boost, detail: under the model */}
+          <div className="mt-4 space-y-4 rounded-3xl border border-line bg-card p-5">
+            <label className="block">
+              <span className="mb-1 flex justify-between font-bold"><span>{t("الإضاءة من الخلف", "Lit from behind")}</span><span dir="ltr">{lit}%</span></span>
+              <input type="range" min={0} max={100} value={lit} onChange={(e) => setLit(+e.target.value)} className="w-full accent-violet-500" />
+            </label>
+            <label className="flex min-h-11 cursor-pointer items-center justify-between rounded-xl bg-white/5 px-3">
+              <span className="font-bold">{t("تعزيز التباين", "Boost contrast")}</span>
+              <button role="switch" aria-checked={boost} onClick={() => setBoost((b) => !b)} className={`relative h-7 w-12 rounded-full transition ${boost ? "grad" : "bg-white/20"}`}>
+                <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${boost ? "start-6" : "start-1"}`} />
+              </button>
+            </label>
+            <div className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2.5">
+              <span className="font-bold">{t("الدقة", "Detail")}</span>
+              <span className="chip grad text-white"><Icon name="lock" className="h-3.5 w-3.5" />{t("ناعمة", "Fine")} · {p(QUALITY)}</span>
+            </div>
+          </div>
           {/* upload, under the model */}
           <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); }}
@@ -240,30 +257,29 @@ export default function AiImageTo3D() {
                           : t("المربّع بيصير مستطيل بأي شكل، واللي جوّاه بيتمدّد ليعبّي الوجه كلّه. إذا شكل المستطيل غير عن شكل الوجه، الصورة بتنمطّ شوي (أعرض أو أطول). لصورة بلا مطّ، طفّي القص الحر.", "The box can be any rectangle; what is inside is stretched over the whole face. If its shape differs from the face, the photo stretches a little. Turn free crop off for no stretching.")}</p>
                       </>
                     )}
+                    {/* picture adjustments, right under the crop buttons */}
+                    <div className="mt-4 border-t border-line pt-4">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <b>{t("تعديل الصورة", "Image adjustments")}</b>
+                        <button type="button" onClick={() => setAdj(NO_ADJUST)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
+                      </div>
+                      <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-3">
+                        <input type="checkbox" checked={adj.inv} onChange={(e) => setAdj((a) => ({ ...a, inv: e.target.checked }))} className="h-5 w-5 accent-violet-500" />
+                        <span className="font-bold">{t("اعكس الألوان (أبيض ↔ أسود)", "Invert grayscale")}</span>
+                      </label>
+                      <label className="mt-4 block">
+                        <span className="mb-1 flex justify-between font-bold"><span>{t("تباين الصورة", "Image contrast")}</span><span dir="ltr">{adj.con.toFixed(2)}</span></span>
+                        <input dir="ltr" type="range" min={20} max={200} value={Math.round(adj.con * 100)} onChange={(e) => setAdj((a) => ({ ...a, con: +e.target.value / 100 }))} className="w-full accent-violet-500" />
+                      </label>
+                      <label className="mt-4 block">
+                        <span className="mb-1 flex justify-between font-bold"><span>{t("إضاءة الصورة", "Image brightness")}</span><span dir="ltr">{adj.bri >= 0 ? "+" : ""}{adj.bri.toFixed(2)}</span></span>
+                        <input dir="ltr" type="range" min={-50} max={50} value={Math.round(adj.bri * 100)} onChange={(e) => setAdj((a) => ({ ...a, bri: +e.target.value / 100 }))} className="w-full accent-violet-500" />
+                      </label>
+                      <p className="mt-2 text-xs text-muted">{t("الصورة الأفتح بتطلع أرق وبيمرق منها ضو أكتر. التعديل بيمشي على كل الصور.", "Lighter means thinner plastic and more light through. Applies to all photos.")}</p>
+                    </div>
                   </div>
                 );
               })()}
-
-          {/* picture adjustments */}
-          <div className="rounded-3xl border border-line bg-card p-5">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="font-black">{t("تعديل الصورة", "Image adjustments")}</h2>
-              <button type="button" onClick={() => setAdj(NO_ADJUST)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
-            </div>
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-3">
-              <input type="checkbox" checked={adj.inv} onChange={(e) => setAdj((a) => ({ ...a, inv: e.target.checked }))} className="h-5 w-5 accent-violet-500" />
-              <span className="font-bold">{t("اعكس الألوان (أبيض ↔ أسود)", "Invert grayscale")}</span>
-            </label>
-            <label className="mt-4 block">
-              <span className="mb-1 flex justify-between font-bold"><span>{t("تباين الصورة", "Image contrast")}</span><span dir="ltr">{adj.con.toFixed(2)}</span></span>
-              <input dir="ltr" type="range" min={20} max={200} value={Math.round(adj.con * 100)} onChange={(e) => setAdj((a) => ({ ...a, con: +e.target.value / 100 }))} className="w-full accent-violet-500" />
-            </label>
-            <label className="mt-4 block">
-              <span className="mb-1 flex justify-between font-bold"><span>{t("إضاءة الصورة", "Image brightness")}</span><span dir="ltr">{adj.bri >= 0 ? "+" : ""}{adj.bri.toFixed(2)}</span></span>
-              <input dir="ltr" type="range" min={-50} max={50} value={Math.round(adj.bri * 100)} onChange={(e) => setAdj((a) => ({ ...a, bri: +e.target.value / 100 }))} className="w-full accent-violet-500" />
-            </label>
-            <p className="mt-2 text-xs text-muted">{t("الصورة الأفتح بتطلع أرق وبيمرق منها ضو أكتر. التعديل بيمشي على كل الصور.", "Lighter means thinner plastic and more light through. Applies to all photos.")}</p>
-          </div>
 
           {/* lamp configurator */}
           <div className="rounded-3xl border border-line bg-card p-5">
@@ -291,22 +307,6 @@ export default function AiImageTo3D() {
             </div>
 
 
-            <div className="mt-5 space-y-4">
-              <label className="block">
-                <span className="mb-1 flex justify-between font-bold"><span>{t("الإضاءة من الخلف", "Lit from behind")}</span><span dir="ltr">{lit}%</span></span>
-                <input type="range" min={0} max={100} value={lit} onChange={(e) => setLit(+e.target.value)} className="w-full accent-violet-500" />
-              </label>
-              <label className="flex min-h-11 cursor-pointer items-center justify-between rounded-xl bg-white/5 px-3">
-                <span className="font-bold">{t("تعزيز التباين", "Boost contrast")}</span>
-                <button role="switch" aria-checked={boost} onClick={() => setBoost((b) => !b)} className={`relative h-7 w-12 rounded-full transition ${boost ? "grad" : "bg-white/20"}`}>
-                  <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${boost ? "start-6" : "start-1"}`} />
-                </button>
-              </label>
-              <div className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2.5">
-                <span className="font-bold">{t("الدقة", "Detail")}</span>
-                <span className="chip grad text-white"><Icon name="lock" className="h-3.5 w-3.5" />{t("ناعمة", "Fine")} · {p(QUALITY)}</span>
-              </div>
-            </div>
           </div>
 
           {/* shape: picture cards */}
