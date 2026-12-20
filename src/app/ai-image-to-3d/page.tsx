@@ -247,47 +247,23 @@ export default function AiImageTo3D() {
         <div className="space-y-6">
           {/* photo position: zoom and move */}
           {sources.some(Boolean) && (() => {
-                const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
+                const ei = slots > 1 && sources[Math.min(edit, slots - 1)] ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
                 const c = crops[ei];
                 const src = sources[ei] ?? null;
                 const aspect = (freeShape && free && freeAspect(src, c)) || lithoAspect(shape, sizeMM);
                 return (
                   <div className="rounded-3xl border border-violet/40 bg-card p-4">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <b>{t("مكان الصورة", "Photo position")}</b>
-                      {slots > 1 && (
-                        <div className="flex gap-2">
-                          {[0, 1, 2, 3].map((i) => (
-                            <div key={i} className="relative">
-                              <button type="button" aria-label={t(`الجانب ${i + 1}`, `Side ${i + 1}`)} title={sources[i] ? t(`الجانب ${i + 1}`, `Side ${i + 1}`) : t("أضف صورة لهالجانب", "Add a photo for this side")}
-                                onClick={() => { setEdit(i); if (!sources[i]) { replaceSlot.current = i; fileInput.current?.click(); } }}
-                                className={`relative block h-14 w-14 overflow-hidden rounded-xl border-2 bg-black ${ei === i ? "border-violet" : "border-line"}`}>
-                                <canvas ref={(el) => { thumbs.current[i] = el; }} className="h-full w-full" />
-                                {!sources[i] && <span className="absolute inset-0 grid place-items-center bg-black/60"><Icon name="upload" className="h-4 w-4" /></span>}
-                                <span className="absolute bottom-0.5 start-1 text-[11px] font-black drop-shadow">{i + 1}</span>
-                              </button>
-                              {sources[i] && (
-                                <button type="button" aria-label={t("احذف الصورة", "Remove photo")}
-                                  onClick={() => { setSources((x) => x.map((v, k) => (k === i ? null : v))); setNames((n) => n.map((v, k) => (k === i ? "" : v))); }}
-                                  className="absolute -top-1.5 -end-1.5 grid h-6 w-6 place-items-center rounded-full bg-black/80 hover:bg-red-500/80"><Icon name="x" className="h-3 w-3" /></button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <button type="button" onClick={() => setCrop(ei, NO_CROP)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
-                    </div>
                     {src && (
                       <>
-                        <CropBox src={src} aspect={aspect} crop={c} free={free} follow={freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
-                          outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
-                        <div className="mt-3 grid grid-cols-2 gap-2">
+                        <div className="mb-3 grid grid-cols-2 gap-2">
                           {(
                             <button type="button" onClick={() => { const on = !free; setFree(on); setCrop(ei, NO_CROP); }}
                               className={`btn !min-h-12 text-sm font-black ${free ? "bg-amber-400 text-black" : "btn-ghost"}`}>{t("قص حر", "Freeform crop")}: {free ? t("شغّال", "On") : t("مطفي", "Off")}</button>
                           )}
                           <button type="button" onClick={() => { setFree(true); setCrop(ei, { ...NO_CROP, r: [0, 0, 1, 1] }); }} className="btn btn-ghost !min-h-12 text-sm font-black">{t("المربّع يغطي الصورة كلها", "Box covers the whole photo")}</button>
                         </div>
+                        <CropBox src={src} aspect={aspect} crop={c} free={free} follow={freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
+                          outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
                         <p className="mt-2 text-xs text-muted">{!free
                           ? t("المربّع بشكل وجه المجسم: اسحب الزوايا لتكبّر أو تصغّر، واسحب من جوّا لتحرّك. الصورة بتعبّي الوجه بدون مطّ.", "The box has the face's shape: drag corners to resize, inside to move. The photo fills the face without stretching.")
                           : freeShape
