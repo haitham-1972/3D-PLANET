@@ -70,6 +70,20 @@ export function cropFit(w: number, h: number, aspect: number): LithoCrop {
   const bw = Math.min(w, h * aspect);
   return { z: Math.min(1, Math.max(0.4, bw / Math.max(w, h * aspect))), x: 0, y: 0 };
 }
+/** Flat shapes whose outline follows a free crop (the print takes the chosen part's proportions). */
+export const FREE_SHAPES: LithoKind[] = ["panel", "frame_land", "frame_port"];
+/** Proportions (w/h) of a free crop's chosen part, kept between 0.3 and 3.3 so the print stays sturdy. */
+export function freeAspect(src: CanvasImageSource | null, c: LithoCrop | null | undefined) {
+  if (!src || !c?.r) return null;
+  const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
+  return Math.min(3.3, Math.max(0.3, (c.r[2] * w) / (c.r[3] * h)));
+}
+/** [w, h] mm of a flat print that follows a free crop (longer side = S), or null. */
+export function freeRect(kind: LithoKind, S: number, src: CanvasImageSource | null, c: LithoCrop | null | undefined): [number, number] | null {
+  if (!FREE_SHAPES.includes(kind)) return null;
+  const a = freeAspect(src, c); if (!a) return null;
+  return a >= 1 ? [S, S / a] : [S * a, S];
+}
 /** Crops for the photos of the model being built (set by lithoShapeGeometry). */
 let CROPS = new Map<unknown, LithoCrop>();
 
@@ -213,8 +227,9 @@ export const LITHO_SIZES: { id: LithoSizeId; cm: number; ar: string; en: string 
   { id: "l", cm: 15, ar: "كبير", en: "Large" }, { id: "xl", cm: 20, ar: "كبير جداً", en: "XL" },
 ];
 /** Real dimensions of a shape at a size (S = size in mm). */
-export function lithoDims(kind: LithoKind, S: number): { ar: string; en: string } {
+export function lithoDims(kind: LithoKind, S: number, rect?: [number, number] | null): { ar: string; en: string } {
   const c = (mm: number) => `${+(mm / 10).toFixed(1)}`;
+  if (rect) return { ar: `${kind === "panel" ? "لوحة" : "برواز"} ${c(rect[0])} × ${c(rect[1])} سم (على قد التحديد)`, en: `${kind === "panel" ? "Panel" : "Frame"} ${c(rect[0])} × ${c(rect[1])} cm (follows your selection)` };
   switch (kind) {
     case "lamp": return { ar: `مصباح 4 جوانب، كل جانب ${c(S)} × ${c(S)} سم`, en: `4-sided lamp, each side ${c(S)} × ${c(S)} cm` };
     case "cube": return { ar: `مكعب ${c(S)} سم، 5 وجوه`, en: `${c(S)} cm cube, 5 faces` };
@@ -549,7 +564,8 @@ export async function lithoShapeGeometry(kind: LithoKind, srcs: (CanvasImageSour
     g = mergeGeometries(parts)!; g.translate(0, 0, S / 2);
   } else {
     const src = kind === "lamp" ? (srcs[side] ?? first) : first;
-    const rect: [number, number] | undefined = kind === "frame_land" ? [S, S * 0.75] : kind === "frame_port" ? [S * 0.75, S] : undefined;
+    const rect: [number, number] | undefined = freeRect(kind, S, src, crops?.[kind === "lamp" ? side : srcs.indexOf(src)] ?? null)
+      ?? (kind === "frame_land" ? [S, S * 0.75] : kind === "frame_port" ? [S * 0.75, S] : undefined);
     g = make(flatLitho(src, boost, S, lithoRes(kind, S, quality), SU, kind === "heart" || kind === "star" ? kind : undefined, false, rect));
     g.rotateX(Math.PI / 2); // stand upright: how flat lithophanes are printed and shown
   }

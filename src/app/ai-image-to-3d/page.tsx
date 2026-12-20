@@ -7,7 +7,7 @@ import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog, lithoPrice } from "@/lib/catalog";
 import CropBox from "@/components/CropBox";
-import { NO_CROP, type LithoCrop, lithoAspect, cropFit, clampCrop, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
+import { NO_CROP, type LithoCrop, lithoAspect, cropFit, clampCrop, FREE_SHAPES, freeAspect, freeRect, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
 import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
@@ -49,6 +49,9 @@ export default function AiImageTo3D() {
   const [keepIn, setKeepIn] = useState(true);
   // free crop: the box's width and height change on their own (the chosen part is fitted whole into the shape)
   const [free, setFree] = useState(true);
+  const freeShape = FREE_SHAPES.includes(shape);
+  // the box follows the shape's proportions on shapes that can't change outline: drop any free crop there
+  useEffect(() => { if (!freeShape) setCrops((all) => (all.some((c) => c.r) ? all.map(({ r: _r, ...c }) => c) : all)); }, [freeShape]); // eslint-disable-line react-hooks/exhaustive-deps
   const setCrop = (i: number, c: Partial<LithoCrop>, inside = keepIn) => setCrops((all) => all.map((x, k) => {
     if (k !== i) return x;
     const n: LithoCrop = { z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) };
@@ -77,6 +80,8 @@ export default function AiImageTo3D() {
   const [side, setSide] = useState(0);
   const [panel, setPanel] = useState<THREE.BufferGeometry | null>(null);
   const samples = useMemo(() => (faces.length ? [0, 1, 2, 3].map((i) => sampleImage(i)) : []), [faces.length]);
+  const dimsIdx = Math.max(0, sources.findIndex(Boolean));
+  const dimsRect = freeRect(shape, sizeMM, sources[dimsIdx] ?? null, crops[dimsIdx]);
   const previewSrcs = useMemo(() => (sources.some(Boolean) ? sources : samples), [sources, samples]);
 
   // faces keep one fixed size: WebGL textures can't change size after the first upload (that made the lamp sides black)
@@ -169,7 +174,7 @@ export default function AiImageTo3D() {
               {view === "lit"
                 ? <><span className="font-bold">{t("هيك بيطلع مع الضو من الخلف", "How it looks lit from behind")}</span><span className="text-muted">{t("اسحب للتدوير", "Drag to rotate")}</span></>
                 : <>
-                    <span className="text-muted">{p(lithoDims(shape, sizeMM))} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm · {t("دقة", "detail")} {+lithoRes(shape === "lamp" ? "panel" : shape, sizeMM).toFixed(2)} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
+                    <span className="text-muted">{p(lithoDims(shape, sizeMM, dimsRect))} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm · {t("دقة", "detail")} {+lithoRes(shape === "lamp" ? "panel" : shape, sizeMM).toFixed(2)} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
                     {panel && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => download(stlBlob(panel), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${side + 1}` : ""}.stl`)}><Icon name="download" className="h-4 w-4" />STL</button>}
                   </>}
             </div>
@@ -195,7 +200,7 @@ export default function AiImageTo3D() {
                 const c = crops[ei];
                 const step = 0.1;
                 const src = sources[ei] ?? null;
-                const aspect = lithoAspect(shape, sizeMM);
+                const aspect = (freeShape && freeAspect(src, c)) || lithoAspect(shape, sizeMM);
                 const arrow = (label: string, icon: string, dx: number, dy: number) => (
                   <button type="button" aria-label={label} title={label} onClick={() => setCrop(ei, { x: c.x - dx, y: c.y - dy })}
                     className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-white/5 text-lg font-black hover:border-violet">{icon}</button>
@@ -215,16 +220,16 @@ export default function AiImageTo3D() {
                     </div>
                     {src && (
                       <>
-                        <CropBox src={src} aspect={aspect} crop={c} free={free} onChange={(n) => setCrop(ei, n)}
+                        <CropBox src={src} aspect={aspect} crop={c} free={free && freeShape} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
                         <p className="mt-2 text-xs text-muted">{t("بالماوس: اسحب المربّع لتحرّكه بكل الاتجاهات، واسحب الزوايا أو نص الأطراف لتغيّر العرض والطول، ودوّر العجلة لتكبّر أو تصغّر. بالكيبورد: اكبس عالصورة، بعدين الأسهم للتحريك و + / − للحجم. اللي جوّا المربّع هو اللي بينطبع.", "Mouse: drag the box to move it, scroll the wheel to resize. Keyboard: click the photo, then arrows to move and + / − to resize. What is inside the box gets printed.")}</p>
                         <div className="mt-3 grid grid-cols-2 gap-2">
                           <button type="button" onClick={() => { setKeepIn(true); setCrop(ei, NO_CROP, true); }} className={`btn !min-h-11 text-sm ${!c.r && c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{t("عبّي الشكل", "Fill the shape")}</button>
-                          <button type="button" onClick={() => { setKeepIn(false); const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, free ? { ...NO_CROP, r: [0, 0, 1, 1] } : cropFit(fw, fh, aspect), false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
+                          <button type="button" onClick={() => { setKeepIn(false); const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, free && freeShape ? { ...NO_CROP, r: [0, 0, 1, 1] } : cropFit(fw, fh, aspect), false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
                         </div>
                         <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
-                          <span><b>{t("قص حر", "Free crop")}</b><span className="block text-xs text-muted">{t("غيّر العرض والطول كل واحد لحالو، من الزوايا أو من نص الأطراف", "Change width and height separately, from the corners or the side handles")}</span></span>
-                          <input type="checkbox" checked={free} onChange={(e) => { setFree(e.target.checked); if (!e.target.checked) setCrop(ei, NO_CROP, keepIn); }} className="h-5 w-5 accent-violet-500" />
+                          <span><b>{t("قص حر", "Free crop")}</b><span className="block text-xs text-muted">{freeShape ? t("غيّر العرض والطول كل واحد لحالو. اللوحة بتاخد نفس شكل التحديد بالزبط.", "Change width and height separately. The print takes exactly the shape of your selection.") : t("للوحة والبراويز بس. هالشكل قياسه ثابت، فالمربّع ماشي على قدّه.", "Panels and frames only. This shape has fixed proportions, so the box follows them.")}</span></span>
+                          <input type="checkbox" disabled={!freeShape} checked={free && freeShape} onChange={(e) => { setFree(e.target.checked); if (!e.target.checked) setCrop(ei, NO_CROP, keepIn); }} className="h-5 w-5 accent-violet-500 disabled:opacity-40" />
                         </label>
                         <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
                           <span><b>{t("خلّي المربّع على الصورة", "Keep the box on the photo")}</b><span className="block text-xs text-muted">{t("المربّع بيوقف عند حدود الصورة، ما بيطلع مكان فاضي", "The box stops at the photo's edges, no empty part")}</span></span>
@@ -338,7 +343,7 @@ export default function AiImageTo3D() {
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-sm text-muted">{p(lithoDims(shape, sizeMM))}</p>
+            <p className="mt-2 text-sm text-muted">{p(lithoDims(shape, sizeMM, dimsRect))}</p>
           </div>
 
           {/* STL */}
@@ -358,7 +363,7 @@ export default function AiImageTo3D() {
                 onClick={() => {
                   const shapeName = SHAPES.find((s) => s.id === shape)!;
                   add({ kind: "lithophane", name: { ar: `ليثوفين ${shapeName.ar} · ${sizeMM / 10} سم`, en: `Lithophane ${shapeName.en} · ${sizeMM / 10} cm` }, price: LITHOPHANE_PRICE,
-                    details: [{ ar: `${lithoDims(shape, sizeMM).ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}`, en: `${lithoDims(shape, sizeMM).en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}` }] });
+                    details: [{ ar: `${lithoDims(shape, sizeMM, dimsRect).ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}`, en: `${lithoDims(shape, sizeMM, dimsRect).en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}` }] });
                   go("/checkout", router.push);
                 }}>
                 <Icon name="lock" />{t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`)}
