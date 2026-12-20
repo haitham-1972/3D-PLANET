@@ -10,7 +10,16 @@ export const LITHO_TEX = SIZE; // size of the preview canvases (fixed)
 
 /** How the customer placed the photo: zoom z (0.4–3, below 1 leaves a bright margin), x / y from -1 (left / down) to 1 (right / up). */
 /** r (free crop): the chosen part of the photo [left, top, width, height] as fractions of the photo; it is fitted whole into the shape. */
-export type LithoCrop = { z: number; x: number; y: number; r?: [number, number, number, number] };
+export type LithoCrop = { z: number; x: number; y: number; r?: [number, number, number, number]; adj?: LithoAdjust };
+/** Picture adjustments: invert, contrast (×, 1 = as is), brightness (−0.5…0.5, 0 = as is). */
+export type LithoAdjust = { inv: boolean; con: number; bri: number };
+export const NO_ADJUST: LithoAdjust = { inv: false, con: 1, bri: 0 };
+/** Apply the adjustments to a lightness 0..1 (perceptual). */
+export function adjustLight(v: number, a?: LithoAdjust) {
+  if (!a) return v;
+  v = Math.min(1, Math.max(0, (v - 0.5) * a.con + 0.5 + a.bri));
+  return a.inv ? 1 - v : v;
+}
 export const NO_CROP: LithoCrop = { z: 1, x: 0, y: 0 };
 /** Part of a w×h photo to use for a picture of `aspect` (w/h): cover-crop, then zoom and move. */
 export function cropRect(w: number, h: number, aspect: number, c: LithoCrop = NO_CROP) {
@@ -193,6 +202,7 @@ export function renderLitho(src: CanvasImageSource | null, lit: number, boost: b
   for (let j = 0; j < L.length; j++) {
     let v = boost ? (L[j] - lo) / range : L[j] / 255;
     if (boost) v = v < 0.5 ? 2 * v * v : 1 - 2 * (1 - v) * (1 - v); // S-curve
+    v = adjustLight(v, crop?.adj);
     const tMin = Math.exp(-1.6 * (LITHO.thickest - LITHO.thinnest));  // same Beer–Lambert mapping as the printed model
     const trans = tMin + v ** 2.2 * (1 - tMin);
     const thick = LITHO.thinnest - Math.log(trans) / 1.6;
@@ -264,6 +274,7 @@ const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1
  * Boost: stretch the 1%–99% range and add a gentle S-curve (in perceptual space).
  */
 function brightnessRect(src: CanvasImageSource | null, boost: boolean, aspect: number, widthMM: number) {
+  const adj = src ? CROPS.get(src)?.adj : undefined;
   const W = Math.max(32, Math.min(1400, Math.round(widthMM / 0.2))), H = Math.max(32, Math.round(W / aspect));
   // works on the page and inside the background worker (no document there)
   const c: HTMLCanvasElement | OffscreenCanvas = typeof document !== "undefined" ? Object.assign(document.createElement("canvas"), { width: W, height: H }) : new OffscreenCanvas(W, H);
@@ -295,7 +306,8 @@ function brightnessRect(src: CanvasImageSource | null, boost: boolean, aspect: n
   for (let j = 0; j < L.length; j++) {
     let v = Math.min(1, Math.max(0, (P[j] - lo) / (hi - lo)));
     if (boost) v = v + 0.35 * (v - (v < 0.5 ? 2 * v * v : 1 - 2 * (1 - v) * (1 - v))) * -1; // 35 % S-curve
-    L[j] = Math.min(1, Math.max(0, v)) ** 2.2; // back to linear light
+    v = adjustLight(Math.min(1, Math.max(0, v)), adj);
+    L[j] = v ** 2.2; // back to linear light
   }
   return (u: number, v: number) => {
     const fx = Math.min(W - 1, Math.max(0, u * W - 0.5)), fy = Math.min(H - 1, Math.max(0, (1 - v) * H - 0.5));

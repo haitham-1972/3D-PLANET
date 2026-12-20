@@ -7,7 +7,7 @@ import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog, lithoPrice } from "@/lib/catalog";
 import CropBox from "@/components/CropBox";
-import { NO_CROP, type LithoCrop, lithoAspect, cropFit, clampCrop, FREE_SHAPES, freeAspect, freeRect, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
+import { NO_CROP, type LithoCrop, lithoAspect, cropFit, clampCrop, NO_ADJUST, type LithoAdjust, FREE_SHAPES, freeAspect, freeRect, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
 import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
@@ -43,6 +43,12 @@ export default function AiImageTo3D() {
   // where the photo sits inside the lithophane, one per side; the 3D model follows a moment after the sliders stop
   const [crops, setCrops] = useState<LithoCrop[]>([NO_CROP, NO_CROP, NO_CROP, NO_CROP]);
   const [cropsDeb, setCropsDeb] = useState<LithoCrop[]>(crops);
+  // picture adjustments (all photos): invert, contrast, brightness; the model follows a moment after the sliders stop
+  const [adj, setAdj] = useState<LithoAdjust>(NO_ADJUST);
+  const [adjDeb, setAdjDeb] = useState<LithoAdjust>(adj);
+  useEffect(() => { const id = setTimeout(() => setAdjDeb(adj), 300); return () => clearTimeout(id); }, [adj]);
+  const cropsOut = useMemo(() => cropsDeb.map((c) => ({ ...c, adj: adjDeb })), [cropsDeb, adjDeb]);
+  const updating = crops !== cropsDeb || adj !== adjDeb;
   useEffect(() => { const id = setTimeout(() => setCropsDeb(crops), 300); return () => clearTimeout(id); }, [crops]);
   const [edit, setEdit] = useState(0);
   // keep the box on the photo (no empty bright part) unless the customer chose to show the whole photo
@@ -72,7 +78,7 @@ export default function AiImageTo3D() {
     try {
       const sides = shape === "lamp" ? [0, 1, 2, 3] : [0]; // the lamp prints as 4 separate panels
       for (const sd of sides) {
-        const g = await lithoShapeGeometryAsync(shape, previewSrcs, boost, sd, "print", sizeMM, undefined, crops);
+        const g = await lithoShapeGeometryAsync(shape, previewSrcs, boost, sd, "print", sizeMM, undefined, crops.map((c) => ({ ...c, adj })));
         download(stlBlob(g), `3dplanet-lithophane-${shape}-${sizeMM / 10}cm${shape === "lamp" ? `-side${sd + 1}` : ""}.stl`);
       }
     } finally { setStlBusy(false); }
@@ -101,12 +107,12 @@ export default function AiImageTo3D() {
     if (!faces.length) return;
     const firstIdx = sources.findIndex(Boolean), first = firstIdx >= 0 ? sources[firstIdx] : null;
     faces.forEach((c, i) => {
-      renderLitho(sources[i] ?? first ?? sampleImage(i), lit / 100, boost, c, sources[i] ? crops[i] : firstIdx >= 0 ? crops[firstIdx] : undefined);
+      renderLitho(sources[i] ?? first ?? sampleImage(i), lit / 100, boost, c, { ...(sources[i] ? crops[i] : firstIdx >= 0 ? crops[firstIdx] : NO_CROP), adj });
       const th = thumbs.current[i];
       if (th) { th.width = th.height = 160; th.getContext("2d")!.drawImage(c, 0, 0, 160, 160); }
     });
     setVersion((v) => v + 1);
-  }, [faces, sources, lit, boost, crops]);
+  }, [faces, sources, lit, boost, crops, adj]);
 
   useEffect(() => {
     if (view !== "model") return;
@@ -114,9 +120,9 @@ export default function AiImageTo3D() {
     const srcs = previewSrcs;
     setPanel(null); // eslint-disable-line react-hooks/set-state-in-effect
     const ac = new AbortController();
-    lithoShapeGeometryAsync(shape, srcs, boost, side, "print", sizeMM, ac.signal, cropsDeb).then((g) => { if (alive) setPanel(g); }).catch(() => {});
+    lithoShapeGeometryAsync(shape, srcs, boost, side, "print", sizeMM, ac.signal, cropsOut).then((g) => { if (alive) setPanel(g); }).catch(() => {});
     return () => { alive = false; ac.abort(); };
-  }, [view, side, previewSrcs, boost, shape, sizeMM, cropsDeb]);
+  }, [view, side, previewSrcs, boost, shape, sizeMM, cropsOut]);
 
   const slots = shape === "lamp" ? 4 : 1;
   const filled = sources.slice(0, slots).filter(Boolean).length;
@@ -168,11 +174,11 @@ export default function AiImageTo3D() {
               )}
             </div>
             {view === "lit"
-              ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} crops={cropsDeb} boost={boost} sizeMM={sizeMM} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
+              ? faces.length > 0 && <LithoPreview3D shape={shape} srcs={previewSrcs} crops={cropsOut} boost={boost} sizeMM={sizeMM} lit={lit / 100} className="h-[340px] sm:h-[460px]" />
               : <ModelViewer geometry={panel} color="#f1ece0" className="h-[340px] sm:h-[460px]" />}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm">
               {view === "lit"
-                ? <><span className="font-bold">{t("هيك بيطلع مع الضو من الخلف", "How it looks lit from behind")}</span><span className="flex items-center gap-3 text-muted">{sources.some(Boolean) && <span className={`flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-xs font-bold ${crops !== cropsDeb ? "text-violet" : "text-emerald-400"}`}><span className={`h-2 w-2 rounded-full ${crops !== cropsDeb ? "animate-pulse bg-violet" : "bg-emerald-400"}`} />{crops !== cropsDeb ? t("عم نحدّث المجسم…", "Updating model…") : t("المجسم محدّث", "Model up to date")}</span>}{t("اسحب للتدوير", "Drag to rotate")}</span></>
+                ? <><span className="font-bold">{t("هيك بيطلع مع الضو من الخلف", "How it looks lit from behind")}</span><span className="flex items-center gap-3 text-muted">{sources.some(Boolean) && <span className={`flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-xs font-bold ${updating ? "text-violet" : "text-emerald-400"}`}><span className={`h-2 w-2 rounded-full ${updating ? "animate-pulse bg-violet" : "bg-emerald-400"}`} />{updating ? t("عم نحدّث المجسم…", "Updating model…") : t("المجسم محدّث", "Model up to date")}</span>}{t("اسحب للتدوير", "Drag to rotate")}</span></>
                 : <>
                     <span className="text-muted">{p(lithoDims(shape, sizeMM, dimsRect))} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm · {t("دقة", "detail")} {+lithoRes(shape === "lamp" ? "panel" : shape, sizeMM).toFixed(2)} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
                     {panel && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => download(stlBlob(panel), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${side + 1}` : ""}.stl`)}><Icon name="download" className="h-4 w-4" />STL</button>}
@@ -265,6 +271,27 @@ export default function AiImageTo3D() {
                   </div>
                 );
               })()}
+
+          {/* picture adjustments */}
+          <div className="rounded-3xl border border-line bg-card p-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="font-black">{t("تعديل الصورة", "Image adjustments")}</h2>
+              <button type="button" onClick={() => setAdj(NO_ADJUST)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
+            </div>
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-3">
+              <input type="checkbox" checked={adj.inv} onChange={(e) => setAdj((a) => ({ ...a, inv: e.target.checked }))} className="h-5 w-5 accent-violet-500" />
+              <span className="font-bold">{t("اعكس الألوان (أبيض ↔ أسود)", "Invert grayscale")}</span>
+            </label>
+            <label className="mt-4 block">
+              <span className="mb-1 flex justify-between font-bold"><span>{t("تباين الصورة", "Image contrast")}</span><span dir="ltr">{adj.con.toFixed(2)}</span></span>
+              <input dir="ltr" type="range" min={20} max={200} value={Math.round(adj.con * 100)} onChange={(e) => setAdj((a) => ({ ...a, con: +e.target.value / 100 }))} className="w-full accent-violet-500" />
+            </label>
+            <label className="mt-4 block">
+              <span className="mb-1 flex justify-between font-bold"><span>{t("إضاءة الصورة", "Image brightness")}</span><span dir="ltr">{adj.bri >= 0 ? "+" : ""}{adj.bri.toFixed(2)}</span></span>
+              <input dir="ltr" type="range" min={-50} max={50} value={Math.round(adj.bri * 100)} onChange={(e) => setAdj((a) => ({ ...a, bri: +e.target.value / 100 }))} className="w-full accent-violet-500" />
+            </label>
+            <p className="mt-2 text-xs text-muted">{t("الصورة الأفتح بتطلع أرق وبيمرق منها ضو أكتر. التعديل بيمشي على كل الصور.", "Lighter means thinner plastic and more light through. Applies to all photos.")}</p>
+          </div>
 
           {/* lamp configurator */}
           <div className="rounded-3xl border border-line bg-card p-5">
@@ -363,7 +390,7 @@ export default function AiImageTo3D() {
                 onClick={() => {
                   const shapeName = SHAPES.find((s) => s.id === shape)!;
                   add({ kind: "lithophane", name: { ar: `ليثوفين ${shapeName.ar} · ${sizeMM / 10} سم`, en: `Lithophane ${shapeName.en} · ${sizeMM / 10} cm` }, price: LITHOPHANE_PRICE,
-                    details: [{ ar: `${lithoDims(shape, sizeMM, dimsRect).ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}`, en: `${lithoDims(shape, sizeMM, dimsRect).en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}` }] });
+                    details: [{ ar: `${lithoDims(shape, sizeMM, dimsRect).ar} · ${filled} صورة · ${QUALITY.ar} · تعزيز التباين ${boost ? "مفعل" : "متوقف"}${adj.inv || adj.con !== 1 || adj.bri !== 0 ? ` · تعديل الصورة: ${adj.inv ? "معكوسة، " : ""}تباين ${adj.con.toFixed(2)}، إضاءة ${adj.bri.toFixed(2)}` : ""}`, en: `${lithoDims(shape, sizeMM, dimsRect).en} · ${filled} photo(s) · ${QUALITY.en} · contrast boost ${boost ? "on" : "off"}${adj.inv || adj.con !== 1 || adj.bri !== 0 ? ` · adjust: ${adj.inv ? "inverted, " : ""}contrast ${adj.con.toFixed(2)}, brightness ${adj.bri.toFixed(2)}` : ""}` }] });
                   go("/checkout", router.push);
                 }}>
                 <Icon name="lock" />{t(`ادفع ${LITHOPHANE_PRICE} درهم`, `Pay ${LITHOPHANE_PRICE} AED`)}
