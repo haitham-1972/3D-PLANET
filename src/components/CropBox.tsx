@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { cropRect, cropFromRect, type LithoCrop } from "@/lib/lithophane";
+import { cropRect, cropFromRect, cropFit, type LithoCrop } from "@/lib/lithophane";
 
 type Rect = { x: number; y: number; w: number; h: number };
 // handle: 0..3 corners (tl, tr, bl, br), 4..7 sides (t, r, b, l)
 type Drag = { mode: "move" | "handle"; hd: number; px: number; py: number; r: Rect; view: Rect };
 
-const H = 300;      // canvas height (css px)
+const H = 340;      // canvas height (css px)
 const HANDLE = 22;  // touch size of a handle
 
 /**
@@ -22,7 +22,7 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
   const wrap = useRef<HTMLDivElement>(null);
   const [cssW, setCssW] = useState(320);
   const drag = useRef<Drag | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [, setDragging] = useState(false);
   const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width;
   const h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
   const [px0, py0, pw0, ph0] = cropRect(w, h, aspect, crop);
@@ -31,8 +31,10 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
 
   const pad = (r: Rect, k: number): Rect => ({ x: r.x - r.w * k, y: r.y - r.h * k, w: r.w * (1 + 2 * k), h: r.h * (1 + 2 * k) });
   const union = (a: Rect, b: Rect): Rect => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; };
-  const liveView = pad(union(union({ x: 0, y: 0, w, h }, box), print), 0.05);
-  const view = dragging && drag.current ? drag.current.view : liveView;
+  // fixed stage like a photo editor: the photo (and room for "fit whole picture"), never rescaled while editing
+  const [fx0, fy0, fw0, fh0] = cropRect(w, h, aspect, cropFit(w, h, aspect));
+  const liveView = pad(free ? { x: 0, y: 0, w, h } : union({ x: 0, y: 0, w, h }, { x: fx0, y: fy0, w: fw0, h: fh0 }), 0.03);
+  const view = liveView;
   const scale = Math.min(cssW / view.w, H / view.h);
   const ox = (cssW - view.w * scale) / 2 - view.x * scale, oy = (H - view.h * scale) / 2 - view.y * scale;
   const toScreen = (r: Rect) => ({ x: ox + r.x * scale, y: oy + r.y * scale, w: r.w * scale, h: r.h * scale });
@@ -81,18 +83,26 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
     x.stroke();
     x.strokeStyle = "#8b5cf6"; x.lineWidth = 2.5; x.strokeRect(b.x, b.y, b.w, b.h);
     handles(b).forEach(([hx, hy], i) => {
-      if (!free && i > 3) return;
+      if (i > 3) return;
       x.beginPath(); x.fillStyle = "#fff";
       if (i < 4) x.arc(hx, hy, 7, 0, Math.PI * 2); else x.rect(hx - 5, hy - 5, 10, 10);
       x.fill(); x.strokeStyle = "#8b5cf6"; x.lineWidth = 2.5; x.stroke();
     });
   });
 
+  const [cursor, setCursor] = useState("default");
+  /** corner under the pointer (0..3), or -1 */
+  const hit = (px: number, py: number) => handles(toScreen(box)).findIndex(([hx, hy], i) => i < 4 && Math.abs(px - hx) < HANDLE && Math.abs(py - hy) < HANDLE);
+  function hover(px: number, py: number) {
+    const b = toScreen(box), hd = hit(px, py);
+    const inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
+    setCursor(hd === 0 || hd === 3 ? "nwse-resize" : hd === 1 || hd === 2 ? "nesw-resize" : inside ? "move" : "default");
+  }
   const at = (e: React.PointerEvent) => { const r = cv.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   function down(e: React.PointerEvent) {
     cv.current!.focus();
     const [px, py] = at(e); const b = toScreen(box);
-    const hd = handles(b).findIndex(([hx, hy], i) => (free || i < 4) && Math.abs(px - hx) < HANDLE && Math.abs(py - hy) < HANDLE);
+    const hd = hit(px, py);
     const inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
     if (hd < 0 && !inside) return;
     e.preventDefault(); cv.current!.setPointerCapture(e.pointerId);
@@ -100,7 +110,8 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
     setDragging(true);
   }
   function move(e: React.PointerEvent) {
-    const d = drag.current; if (!d) return;
+    const d = drag.current;
+    if (!d) { const [hx, hy] = at(e); hover(hx, hy); return; }
     const [px, py] = at(e); const dx = (px - d.px) / scale, dy = (py - d.py) / scale;
     const r = d.r;
     if (d.mode === "move") return emit({ ...r, x: r.x + dx, y: r.y + dy }); // both directions together
@@ -147,7 +158,8 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
   return (
     <div>
       <div ref={wrap} className="overflow-hidden rounded-2xl border border-line focus-within:border-violet">
-        <canvas ref={cv} style={{ width: cssW, height: H, touchAction: "none", cursor: dragging ? "grabbing" : "grab" }}
+        <canvas ref={cv} style={{ width: cssW, height: H, touchAction: "none", cursor }}
+          title="اسحب الزوايا لتغيّر حجم المربّع، واسحب من جوّا المربّع لتحرّكه · Drag a corner to resize, drag inside to move"
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key} tabIndex={0} aria-label="crop box" data-box={(() => { const b = toScreen(box); return [b.x, b.y, b.w, b.h].map(Math.round).join(","); })()} className="outline-none" />
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
