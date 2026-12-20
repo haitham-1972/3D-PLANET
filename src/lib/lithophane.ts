@@ -10,7 +10,8 @@ export const LITHO_TEX = SIZE; // size of the preview canvases (fixed)
 
 /** How the customer placed the photo: zoom z (0.4–3, below 1 leaves a bright margin), x / y from -1 (left / down) to 1 (right / up). */
 /** r (free crop): the chosen part of the photo [left, top, width, height] as fractions of the photo; it is fitted whole into the shape. */
-export type LithoCrop = { z: number; x: number; y: number; r?: [number, number, number, number]; adj?: LithoAdjust };
+/** s (stretch): the chosen part fills the whole face even if its proportions differ (fixed-face shapes). */
+export type LithoCrop = { z: number; x: number; y: number; r?: [number, number, number, number]; s?: boolean; adj?: LithoAdjust };
 /** Picture adjustments: invert, contrast (×, 1 = as is), brightness (−0.5…0.5, 0 = as is). */
 export type LithoAdjust = { inv: boolean; con: number; bri: number };
 export const NO_ADJUST: LithoAdjust = { inv: false, con: 1, bri: 0 };
@@ -23,6 +24,7 @@ export function adjustLight(v: number, a?: LithoAdjust) {
 export const NO_CROP: LithoCrop = { z: 1, x: 0, y: 0 };
 /** Part of a w×h photo to use for a picture of `aspect` (w/h): cover-crop, then zoom and move. */
 export function cropRect(w: number, h: number, aspect: number, c: LithoCrop = NO_CROP) {
+  if (c.r && c.s) return [c.r[0] * w, c.r[1] * h, Math.max(1, c.r[2] * w), Math.max(1, c.r[3] * h)] as const;
   if (c.r) {
     // free crop: grow the chosen part to the shape's proportions around its centre (the extra prints plain and bright)
     let sx = c.r[0] * w, sy = c.r[1] * h, sw = Math.max(1, c.r[2] * w), sh = Math.max(1, c.r[3] * h);

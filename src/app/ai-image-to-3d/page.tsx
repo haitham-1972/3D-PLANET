@@ -57,12 +57,13 @@ export default function AiImageTo3D() {
   const [free, setFree] = useState(true);
   const freeShape = FREE_SHAPES.includes(shape);
   // shapes with a fixed face (lamp, cube, round ones…): the box keeps the face's proportions so the photo always fills it, no bright margins
-  useEffect(() => { if (!freeShape) setCrops((all) => (all.some((c) => c.r) ? all.map(({ r: _r, ...c }) => c) : all)); }, [freeShape]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a new shape starts with the photo filling it again
+  useEffect(() => { setCrops((all) => (all.some((c) => c.r || c.z !== 1 || c.x || c.y) ? all.map(() => NO_CROP) : all)); }, [shape]); // eslint-disable-line react-hooks/exhaustive-deps
   // the box follows the shape's proportions on shapes that can't change outline: drop any free crop there
   /** A crop made valid: zoom / move limits, and kept on the photo when asked. */
   const normCrop = (i: number, x: LithoCrop, c: Partial<LithoCrop>, inside = keepIn): LithoCrop => {
     const n: LithoCrop = { z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) };
-    if (c.r) n.r = c.r;
+    if (c.r) { n.r = c.r; if (!freeShape) n.s = true; } // fixed face: the chosen rectangle is stretched over the whole face
     else if (x.r && !("z" in c && "x" in c && "y" in c)) {
       // zoom / arrow buttons on a free crop: scale it around its centre, move it by part of its size
       const [l, t, rw, rh] = x.r, f = x.z / n.z, cx = l + rw / 2 + ((n.x - x.x) * rw) / 2, cy = t + rh / 2 - ((n.y - x.y) * rh) / 2;
@@ -223,18 +224,20 @@ export default function AiImageTo3D() {
                     </div>
                     {src && (
                       <>
-                        <CropBox src={src} aspect={aspect} crop={c} free={free && freeShape} follow={freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
+                        <CropBox src={src} aspect={aspect} crop={c} free={free} follow={freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
-                        <div className={`mt-3 grid gap-2 ${freeShape ? "grid-cols-2" : "grid-cols-1"}`}>
-                          {freeShape && (
+                        <div className="mt-3 grid grid-cols-2 gap-2">
+                          {(
                             <button type="button" onClick={() => { const on = !free; setFree(on); setCrop(ei, NO_CROP); }}
                               className={`btn !min-h-12 text-sm font-black ${free ? "bg-amber-400 text-black" : "btn-ghost"}`}>{t("قص حر", "Freeform crop")}: {free ? t("شغّال", "On") : t("مطفي", "Off")}</button>
                           )}
-                          <button type="button" onClick={() => setCrop(ei, freeShape && free ? { ...NO_CROP, r: [0, 0, 1, 1] } : NO_CROP)} className="btn btn-ghost !min-h-12 text-sm font-black">{t("وسّع المربّع على الصورة", "Fit crop box to picture")}</button>
+                          <button type="button" onClick={() => { setFree(true); setCrop(ei, { ...NO_CROP, r: [0, 0, 1, 1] }); }} className="btn btn-ghost !min-h-12 text-sm font-black">{t("المربّع يغطي الصورة كلها", "Box covers the whole photo")}</button>
                         </div>
-                        <p className="mt-2 text-xs text-muted">{freeShape && free
-                          ? t("اسحب الزوايا لتغيّر الحجم، واسحب من جوّا المربّع لتحرّكه. البرواز بياخد شكل المربّع، واللي جوّاه بيعبّي الواجهة كلها.", "Drag a corner to resize, drag inside to move. The frame takes the box's shape; what is inside fills the whole face.")
-                          : t("اسحب الزوايا لتكبّر أو تصغّر، واسحب من جوّا المربّع لتحرّكه. المربّع بشكل وجه المجسم وما بيطلع برّا الصورة، فاللي جوّاه بيعبّي الواجهة كلها.", "Drag a corner to resize, drag inside to move. The box has the face's shape and stays on the photo, so what is inside fills the whole face.")}</p>
+                        <p className="mt-2 text-xs text-muted">{!free
+                          ? t("المربّع بشكل وجه المجسم: اسحب الزوايا لتكبّر أو تصغّر، واسحب من جوّا لتحرّك. الصورة بتعبّي الوجه بدون مطّ.", "The box has the face's shape: drag corners to resize, inside to move. The photo fills the face without stretching.")
+                          : freeShape
+                          ? t("المربّع بيصير مستطيل بأي شكل. البرواز بياخد شكل المربّع، واللي جوّاه بيعبّي الواجهة كلها.", "The box can be any rectangle. The frame takes its shape and what is inside fills the whole face.")
+                          : t("المربّع بيصير مستطيل بأي شكل، واللي جوّاه بيتمدّد ليعبّي الوجه كلّه. إذا شكل المستطيل غير عن شكل الوجه، الصورة بتنمطّ شوي (أعرض أو أطول). لصورة بلا مطّ، طفّي القص الحر.", "The box can be any rectangle; what is inside is stretched over the whole face. If its shape differs from the face, the photo stretches a little. Turn free crop off for no stretching.")}</p>
                       </>
                     )}
                   </div>
