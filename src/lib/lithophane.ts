@@ -8,7 +8,7 @@ export const LITHO = { side: 80, rim: 4, thinnest: 0.8, thickest: 3.0 };
 const SIZE = 320;
 export const LITHO_TEX = SIZE; // size of the preview canvases (fixed)
 
-/** How the customer placed the photo: zoom z ≥ 1, x / y from -1 (left / down) to 1 (right / up). */
+/** How the customer placed the photo: zoom z (0.4–3, below 1 leaves a bright margin), x / y from -1 (left / down) to 1 (right / up). */
 export type LithoCrop = { z: number; x: number; y: number };
 export const NO_CROP: LithoCrop = { z: 1, x: 0, y: 0 };
 /** Part of a w×h photo to use for a picture of `aspect` (w/h): cover-crop, then zoom and move. */

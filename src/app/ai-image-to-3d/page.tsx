@@ -45,7 +45,7 @@ export default function AiImageTo3D() {
   useEffect(() => { const id = setTimeout(() => setCropsDeb(crops), 300); return () => clearTimeout(id); }, [crops]);
   const [edit, setEdit] = useState(0);
   const setCrop = (i: number, c: Partial<LithoCrop>) => setCrops((all) => all.map((x, k) => (k === i ? {
-    z: Math.min(3, Math.max(1, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) } : x)));
+    z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) } : x)));
   const [stlBusy, setStlBusy] = useState(false);
   async function downloadSTL() {
     setStlBusy(true);
@@ -183,7 +183,7 @@ export default function AiImageTo3D() {
                       <button type="button" aria-label={t("صغّر", "Zoom out")} onClick={() => setCrop(ei, { z: c.z - 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">−</button>
                       <label className="flex-1">
                         <span className="mb-1 flex justify-between text-sm font-bold"><span dir="ltr">{Math.round(c.z * 100)}%</span><span>{t("تكبير", "Zoom")}</span></span>
-                        <input aria-label={t("تكبير", "Zoom")} type="range" min={100} max={300} value={Math.round(c.z * 100)} onChange={(e) => setCrop(ei, { z: +e.target.value / 100 })} className="w-full accent-violet-500" />
+                        <input aria-label={t("تكبير", "Zoom")} type="range" min={40} max={300} value={Math.round(c.z * 100)} onChange={(e) => setCrop(ei, { z: +e.target.value / 100 })} className="w-full accent-violet-500" />
                       </label>
                       <button type="button" aria-label={t("كبّر", "Zoom in")} onClick={() => setCrop(ei, { z: c.z + 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">+</button>
                     </div>
@@ -202,7 +202,7 @@ export default function AiImageTo3D() {
                           <input dir="ltr" aria-label={t("فوق / تحت", "Up / down")} type="range" min={-100} max={100} value={Math.round(-c.y * 100)} onChange={(e) => setCrop(ei, { y: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
                       </div>
                     </div>
-                    <p className="mt-2 text-xs text-muted">{t("إذا حرّكت الصورة لبرّا حدودها، المكان الفاضي بيطلع فاتح ومضيء.", "If you move the photo past its edge, the empty part prints plain and bright.")}</p>
+                    <p className="mt-2 text-xs text-muted">{t("صغّر لحد 40% أو كبّر لحد 300%. إذا صغّرت أو حرّكت الصورة لبرّا حدودها، المكان الفاضي بيطلع فاتح ومضيء.", "Zoom from 40% to 300%. If you zoom out or move the photo past its edge, the empty part prints plain and bright.")}</p>
                   </div>
                 );
               })()}
