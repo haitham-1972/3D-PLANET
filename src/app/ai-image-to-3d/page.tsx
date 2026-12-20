@@ -52,8 +52,8 @@ export default function AiImageTo3D() {
   const freeShape = FREE_SHAPES.includes(shape);
   // the box follows the shape's proportions on shapes that can't change outline: drop any free crop there
   useEffect(() => { if (!freeShape) setCrops((all) => (all.some((c) => c.r) ? all.map(({ r: _r, ...c }) => c) : all)); }, [freeShape]); // eslint-disable-line react-hooks/exhaustive-deps
-  const setCrop = (i: number, c: Partial<LithoCrop>, inside = keepIn) => setCrops((all) => all.map((x, k) => {
-    if (k !== i) return x;
+  /** A crop made valid: zoom / move limits, and kept on the photo when asked. */
+  const normCrop = (i: number, x: LithoCrop, c: Partial<LithoCrop>, inside = keepIn): LithoCrop => {
     const n: LithoCrop = { z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) };
     if (c.r) n.r = c.r;
     else if (x.r && !("z" in c && "x" in c && "y" in c)) {
@@ -65,7 +65,8 @@ export default function AiImageTo3D() {
     if (!inside || !src) return n;
     const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
     return clampCrop(w, h, lithoAspect(shape, sizeMM), n);
-  }));
+  };
+  const setCrop = (i: number, c: Partial<LithoCrop>, inside = keepIn) => setCrops((all) => all.map((x, k) => (k === i ? normCrop(i, x, c, inside) : x)));
   const [stlBusy, setStlBusy] = useState(false);
   async function downloadSTL() {
     setStlBusy(true);
@@ -220,7 +221,7 @@ export default function AiImageTo3D() {
                     </div>
                     {src && (
                       <>
-                        <CropBox src={src} aspect={aspect} crop={c} free={free && freeShape} onChange={(n) => setCrop(ei, n)}
+                        <CropBox src={src} aspect={aspect} crop={c} free={free && freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
                         <p className="mt-2 text-xs text-muted">{t("بالماوس: اسحب المربّع لتحرّكه بكل الاتجاهات، واسحب الزوايا لتغيّر العرض والطول، ودوّر العجلة لتكبّر أو تصغّر. بالكيبورد: اكبس عالصورة، بعدين الأسهم للتحريك و + / − للحجم. اللي جوّا المربّع هو اللي بينطبع.", "Mouse: drag the box to move it, scroll the wheel to resize. Keyboard: click the photo, then arrows to move and + / − to resize. What is inside the box gets printed.")}</p>
                         <div className="mt-3 grid grid-cols-2 gap-2">

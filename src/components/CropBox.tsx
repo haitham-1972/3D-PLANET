@@ -15,9 +15,14 @@ const HANDLE = 22;  // touch size of a handle
  * Free crop: width and height change on their own; the chosen part is fitted whole into the shape.
  * Locked: the box keeps the shape's proportions.
  */
-export default function CropBox({ src, aspect, crop, onChange, outline, free }: {
-  src: CanvasImageSource; aspect: number; crop: LithoCrop; onChange: (c: LithoCrop) => void; outline?: "heart" | "star" | "circle"; free: boolean;
+export default function CropBox({ src, aspect: shapeAspect, crop: saved, onChange, fix = (c) => c, outline, free }: {
+  src: CanvasImageSource; aspect: number; crop: LithoCrop; onChange: (c: LithoCrop) => void; fix?: (c: LithoCrop) => LithoCrop; outline?: "heart" | "star" | "circle"; free: boolean;
 }) {
+  // while dragging, the box lives here and is drawn at once; the page (thumbnails, 3D model) gets it on release
+  const [live, setLiveState] = useState<LithoCrop | null>(null);
+  const liveRef = useRef<LithoCrop | null>(null);
+  const setLive = (c: LithoCrop | null) => { liveRef.current = c; setLiveState(c); };
+  const crop = live ?? saved;
   const cv = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [cssW, setCssW] = useState(320);
@@ -25,6 +30,7 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
   const [, setDragging] = useState(false);
   const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width;
   const h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
+  const aspect = free && crop.r ? Math.min(3.3, Math.max(0.3, (crop.r[2] * w) / (crop.r[3] * h))) : shapeAspect;
   const [px0, py0, pw0, ph0] = cropRect(w, h, aspect, crop);
   const print: Rect = { x: px0, y: py0, w: pw0, h: ph0 };           // what the shape shows
   const box: Rect = free && crop.r ? { x: crop.r[0] * w, y: crop.r[1] * h, w: crop.r[2] * w, h: crop.r[3] * h } : print; // what the customer drags
@@ -41,10 +47,8 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
   const handles = (b: Rect) => [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h],
     [b.x + b.w / 2, b.y], [b.x + b.w, b.y + b.h / 2], [b.x + b.w / 2, b.y + b.h], [b.x, b.y + b.h / 2]];
 
-  function emit(r: Rect) {
-    if (free) onChange({ ...crop, r: [r.x / w, r.y / h, r.w / w, r.h / h] });
-    else onChange(cropFromRect(w, h, aspect, r.x + r.w / 2, r.y + r.h / 2, r.w));
-  }
+  const make = (r: Rect): LithoCrop => fix(free ? { ...crop, r: [r.x / w, r.y / h, r.w / w, r.h / h] } : cropFromRect(w, h, shapeAspect, r.x + r.w / 2, r.y + r.h / 2, r.w));
+  const emit = (r: Rect) => (drag.current ? setLive(make(r)) : onChange(make(r)));
 
   useEffect(() => {
     const el = wrap.current; if (!el) return;
@@ -133,7 +137,7 @@ export default function CropBox({ src, aspect, crop, onChange, outline, free }: 
     const nw = Math.max(Math.abs(gx - fx), Math.abs(gy - fy) * aspect, min), nh = nw / aspect;
     emit({ x: left ? fx - nw : fx, y: top ? fy - nh : fy, w: nw, h: nh });
   }
-  function up() { drag.current = null; setDragging(false); }
+  function up() { drag.current = null; setDragging(false); if (liveRef.current) onChange(liveRef.current); setLive(null); }
 
   // resize around the centre (mouse wheel, + / − keys) and nudge (arrow keys)
   const resize = (f: number) => { const cx = box.x + box.w / 2, cy = box.y + box.h / 2; emit({ x: cx - (box.w * f) / 2, y: cy - (box.h * f) / 2, w: box.w * f, h: box.h * f }); };
