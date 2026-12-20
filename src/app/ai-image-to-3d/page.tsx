@@ -51,7 +51,6 @@ export default function AiImageTo3D() {
   const [free, setFree] = useState(true);
   const freeShape = FREE_SHAPES.includes(shape);
   // the box follows the shape's proportions on shapes that can't change outline: drop any free crop there
-  useEffect(() => { if (!freeShape) setCrops((all) => (all.some((c) => c.r) ? all.map(({ r: _r, ...c }) => c) : all)); }, [freeShape]); // eslint-disable-line react-hooks/exhaustive-deps
   /** A crop made valid: zoom / move limits, and kept on the photo when asked. */
   const normCrop = (i: number, x: LithoCrop, c: Partial<LithoCrop>, inside = keepIn): LithoCrop => {
     const n: LithoCrop = { z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) };
@@ -221,16 +220,16 @@ export default function AiImageTo3D() {
                     </div>
                     {src && (
                       <>
-                        <CropBox src={src} aspect={aspect} crop={c} free={free && freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
+                        <CropBox src={src} aspect={aspect} crop={c} free={free} follow={freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
                         <p className="mt-2 text-xs text-muted">{t("بالماوس: اسحب المربّع لتحرّكه بكل الاتجاهات، واسحب الزوايا لتغيّر العرض والطول، ودوّر العجلة لتكبّر أو تصغّر. بالكيبورد: اكبس عالصورة، بعدين الأسهم للتحريك و + / − للحجم. اللي جوّا المربّع هو اللي بينطبع.", "Mouse: drag the box to move it, scroll the wheel to resize. Keyboard: click the photo, then arrows to move and + / − to resize. What is inside the box gets printed.")}</p>
                         <div className="mt-3 grid grid-cols-2 gap-2">
                           <button type="button" onClick={() => { setKeepIn(true); setCrop(ei, NO_CROP, true); }} className={`btn !min-h-11 text-sm ${!c.r && c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{t("عبّي الشكل", "Fill the shape")}</button>
-                          <button type="button" onClick={() => { setKeepIn(false); const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, free && freeShape ? { ...NO_CROP, r: [0, 0, 1, 1] } : cropFit(fw, fh, aspect), false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
+                          <button type="button" onClick={() => { if (!free) setKeepIn(false); const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, free ? { ...NO_CROP, r: [0, 0, 1, 1] } : cropFit(fw, fh, aspect), free ? keepIn : false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
                         </div>
                         <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
-                          <span><b>{t("قص حر", "Free crop")}</b><span className="block text-xs text-muted">{freeShape ? t("اسحب الزاوية لأي اتجاه وبيتغيّر العرض والطول بحرّية. اللوحة بتاخد نفس شكل التحديد بالزبط.", "Change width and height separately. The print takes exactly the shape of your selection.") : t("للوحة والبراويز بس. هالشكل قياسه ثابت، فالمربّع ماشي على قدّه.", "Panels and frames only. This shape has fixed proportions, so the box follows them.")}</span></span>
-                          <input type="checkbox" disabled={!freeShape} checked={free && freeShape} onChange={(e) => { setFree(e.target.checked); if (!e.target.checked) setCrop(ei, NO_CROP, keepIn); }} className="h-5 w-5 accent-violet-500 disabled:opacity-40" />
+                          <span><b>{t("قص حر", "Free crop")}</b><span className="block text-xs text-muted">{freeShape ? t("اسحب الزاوية لأي اتجاه وبيتغيّر العرض والطول بحرّية. اللوحة بتاخد نفس شكل التحديد بالزبط.", "Drag a corner any way: width and height change freely. The print takes exactly the shape of your selection.") : t("اسحب الزاوية لأي اتجاه وبيتغيّر العرض والطول بحرّية. التحديد كلّه بيدخل جوّا الشكل، وإذا شكله غير عن الشكل، الجناب بتطلع فاتحة (الخط المنقّط).", "Drag a corner any way: width and height change freely. The whole selection fits inside the shape; if its proportions differ, the sides print bright (dotted line).")}</span></span>
+                          <input type="checkbox" checked={free} onChange={(e) => { setFree(e.target.checked); if (!e.target.checked) setCrop(ei, NO_CROP, keepIn); }} className="h-5 w-5 accent-violet-500 disabled:opacity-40" />
                         </label>
                         <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
                           <span><b>{t("خلّي المربّع على الصورة", "Keep the box on the photo")}</b><span className="block text-xs text-muted">{t("المربّع بيوقف عند حدود الصورة، ما بيطلع مكان فاضي", "The box stops at the photo's edges, no empty part")}</span></span>

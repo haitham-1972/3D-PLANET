@@ -15,8 +15,8 @@ const HANDLE = 22;  // touch size of a handle
  * Free crop: width and height change on their own; the chosen part is fitted whole into the shape.
  * Locked: the box keeps the shape's proportions.
  */
-export default function CropBox({ src, aspect: shapeAspect, crop: saved, onChange, fix = (c) => c, outline, free }: {
-  src: CanvasImageSource; aspect: number; crop: LithoCrop; onChange: (c: LithoCrop) => void; fix?: (c: LithoCrop) => LithoCrop; outline?: "heart" | "star" | "circle"; free: boolean;
+export default function CropBox({ src, aspect: shapeAspect, crop: saved, onChange, fix = (c) => c, outline, free, follow = true }: {
+  src: CanvasImageSource; aspect: number; crop: LithoCrop; onChange: (c: LithoCrop) => void; fix?: (c: LithoCrop) => LithoCrop; outline?: "heart" | "star" | "circle"; free: boolean; follow?: boolean;
 }) {
   // while dragging, the box lives here and is drawn at once; the page (thumbnails, 3D model) gets it on release
   const [live, setLiveState] = useState<LithoCrop | null>(null);
@@ -30,7 +30,8 @@ export default function CropBox({ src, aspect: shapeAspect, crop: saved, onChang
   const [, setDragging] = useState(false);
   const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width;
   const h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
-  const aspect = free && crop.r ? Math.min(3.3, Math.max(0.3, (crop.r[2] * w) / (crop.r[3] * h))) : shapeAspect;
+  // follow: the print takes the selection's proportions (panel, frames); otherwise the selection is fitted into the shape
+  const aspect = free && follow && crop.r ? Math.min(3.3, Math.max(0.3, (crop.r[2] * w) / (crop.r[3] * h))) : shapeAspect;
   const [px0, py0, pw0, ph0] = cropRect(w, h, aspect, crop);
   const print: Rect = { x: px0, y: py0, w: pw0, h: ph0 };           // what the shape shows
   const box: Rect = free && crop.r ? { x: crop.r[0] * w, y: crop.r[1] * h, w: crop.r[2] * w, h: crop.r[3] * h } : print; // what the customer drags
@@ -39,7 +40,7 @@ export default function CropBox({ src, aspect: shapeAspect, crop: saved, onChang
   const union = (a: Rect, b: Rect): Rect => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; };
   // fixed stage like a photo editor: the photo (and room for "fit whole picture"), never rescaled while editing
   const [fx0, fy0, fw0, fh0] = cropRect(w, h, aspect, cropFit(w, h, aspect));
-  const liveView = pad(free ? { x: 0, y: 0, w, h } : union({ x: 0, y: 0, w, h }, { x: fx0, y: fy0, w: fw0, h: fh0 }), 0.03);
+  const liveView = pad(free && follow ? { x: 0, y: 0, w, h } : union({ x: 0, y: 0, w, h }, { x: fx0, y: fy0, w: fw0, h: fh0 }), 0.03);
   const view = liveView;
   const scale = Math.min(cssW / view.w, H / view.h);
   const ox = (cssW - view.w * scale) / 2 - view.x * scale, oy = (H - view.h * scale) / 2 - view.y * scale;
