@@ -20,6 +20,33 @@ export function cropRect(w: number, h: number, aspect: number, c: LithoCrop = NO
   const cx = w / 2 + (c.x * tx) / 2, cy = h / 2 - (c.y * ty) / 2;
   return [cx - sw / 2, cy - sh / 2, sw, sh] as const;
 }
+/** Width / height of the photo area a shape prints (matches the generators below). */
+export function lithoAspect(kind: LithoKind, S = 100) {
+  const r = LITHO.rim;
+  switch (kind) {
+    case "frame_land": return 4 / 3;
+    case "frame_port": return 3 / 4;
+    case "cylinder": return (S * 0.4 * Math.PI) / (S - 2 * r);
+    case "ceiling": return (S * 0.5 * Math.PI) / (S * 0.6 - 2 * r);
+    case "tablelamp": return (S * 0.45 * Math.PI) / (S * 0.75 - 2 * r);
+    case "sphere": return 150 / 84;
+    default: return 1;
+  }
+}
+/** Inverse of cropRect: the crop whose photo area has centre (cx, cy) and width sw (photo pixels). */
+export function cropFromRect(w: number, h: number, aspect: number, cx: number, cy: number, sw: number): LithoCrop {
+  let bw = w, bh = w / aspect; if (bh > h) { bh = h; bw = h * aspect; }
+  const z = Math.min(3, Math.max(0.4, bw / sw));
+  const fw = bw / z, fh = bh / z;
+  const tx = Math.max(w - fw, fw / 2), ty = Math.max(h - fh, fh / 2);
+  const cl = (v: number) => Math.min(1, Math.max(-1, v));
+  return { z, x: cl((2 * (cx - w / 2)) / tx), y: cl((-2 * (cy - h / 2)) / ty) };
+}
+/** Crop that shows the whole photo inside the print (zoomed out, centred). */
+export function cropFit(w: number, h: number, aspect: number): LithoCrop {
+  const bw = Math.min(w, h * aspect);
+  return { z: Math.min(1, Math.max(0.4, bw / Math.max(w, h * aspect))), x: 0, y: 0 };
+}
 /** Crops for the photos of the model being built (set by lithoShapeGeometry). */
 let CROPS = new Map<unknown, LithoCrop>();
 

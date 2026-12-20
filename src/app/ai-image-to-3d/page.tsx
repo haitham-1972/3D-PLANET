@@ -6,7 +6,8 @@ import { go } from "@/components/PreviewNav";
 import { useLang } from "@/lib/i18n";
 import { QUALITY } from "@/lib/data";
 import { useCatalog, lithoPrice } from "@/lib/catalog";
-import { NO_CROP, type LithoCrop, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
+import CropBox from "@/components/CropBox";
+import { NO_CROP, type LithoCrop, lithoAspect, cropFit, LITHO, LITHO_TEX, LITHO_SIZES, lithoDims, lithoRes, type LithoSizeId, loadImage, renderLitho, sampleImage } from "@/lib/lithophane";
 import { lithoShapeGeometryAsync } from "@/lib/lithoAsync";
 import { ModelViewer } from "@/components/ModelViewer";
 import { download, stlBlob } from "@/lib/scan";
@@ -162,6 +163,8 @@ export default function AiImageTo3D() {
                 const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
                 const c = crops[ei];
                 const step = 0.1;
+                const src = sources[ei] ?? null;
+                const aspect = lithoAspect(shape, sizeMM);
                 const arrow = (label: string, icon: string, dx: number, dy: number) => (
                   <button type="button" aria-label={label} title={label} onClick={() => setCrop(ei, { x: c.x - dx, y: c.y - dy })}
                     className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-white/5 text-lg font-black hover:border-violet">{icon}</button>
@@ -179,6 +182,18 @@ export default function AiImageTo3D() {
                       )}
                       <button type="button" onClick={() => setCrop(ei, NO_CROP)} className="text-sm text-muted underline">{t("رجّع زي ما كانت", "Reset")}</button>
                     </div>
+                    {src && (
+                      <>
+                        <CropBox src={src} aspect={aspect} crop={c} onChange={(n) => setCrop(ei, n)}
+                          outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
+                        <p className="mt-2 text-xs text-muted">{t("اسحب المربّع لتحرّك الصورة، واسحب الزوايا لتكبّر أو تصغّر. اللي جوّا المربّع هو اللي بينطبع.", "Drag the box to move it, drag a corner to resize. What is inside the box is what gets printed.")}</p>
+                        <div className="mt-3 grid grid-cols-2 gap-2">
+                          <button type="button" onClick={() => setCrop(ei, NO_CROP)} className={`btn !min-h-11 text-sm ${c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{t("عبّي الشكل", "Fill the shape")}</button>
+                          <button type="button" onClick={() => { const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, cropFit(fw, fh, aspect)); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
+                        </div>
+                      </>
+                    )}
+                    <div className="mt-4" />
                     <div dir="ltr" className="flex items-center gap-3">
                       <button type="button" aria-label={t("صغّر", "Zoom out")} onClick={() => setCrop(ei, { z: c.z - 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">−</button>
                       <label className="flex-1">
