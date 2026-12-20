@@ -52,7 +52,7 @@ export default function AiImageTo3D() {
   useEffect(() => { const id = setTimeout(() => setCropsDeb(crops), 300); return () => clearTimeout(id); }, [crops]);
   const [edit, setEdit] = useState(0);
   // keep the box on the photo (no empty bright part) unless the customer chose to show the whole photo
-  const [keepIn, setKeepIn] = useState(true);
+  const keepIn = true; // the box never leaves the photo: what is inside always fills the whole face
   // free crop: the box's width and height change on their own (the chosen part is fitted whole into the shape)
   const [free, setFree] = useState(true);
   const freeShape = FREE_SHAPES.includes(shape);
@@ -206,13 +206,8 @@ export default function AiImageTo3D() {
           {sources.some(Boolean) && (() => {
                 const ei = slots > 1 ? Math.min(edit, slots - 1) : Math.max(0, sources.findIndex(Boolean));
                 const c = crops[ei];
-                const step = 0.1;
                 const src = sources[ei] ?? null;
-                const aspect = (freeShape && freeAspect(src, c)) || lithoAspect(shape, sizeMM);
-                const arrow = (label: string, icon: string, dx: number, dy: number) => (
-                  <button type="button" aria-label={label} title={label} onClick={() => setCrop(ei, { x: c.x - dx, y: c.y - dy })}
-                    className="grid h-11 w-11 place-items-center rounded-xl border border-line bg-white/5 text-lg font-black hover:border-violet">{icon}</button>
-                );
+                const aspect = (freeShape && free && freeAspect(src, c)) || lithoAspect(shape, sizeMM);
                 return (
                   <div className="rounded-3xl border border-violet/40 bg-card p-4">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -230,46 +225,18 @@ export default function AiImageTo3D() {
                       <>
                         <CropBox src={src} aspect={aspect} crop={c} free={free && freeShape} follow={freeShape} fix={(n) => normCrop(ei, c, n)} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
-                        <p className="mt-2 text-xs text-muted">{t("بالماوس: اسحب المربّع لتحرّكه بكل الاتجاهات، واسحب الزوايا لتغيّر العرض والطول، ودوّر العجلة لتكبّر أو تصغّر. بالكيبورد: اكبس عالصورة، بعدين الأسهم للتحريك و + / − للحجم. اللي جوّا المربّع هو اللي بينطبع.", "Mouse: drag the box to move it, scroll the wheel to resize. Keyboard: click the photo, then arrows to move and + / − to resize. What is inside the box gets printed.")}</p>
                         <div className={`mt-3 grid gap-2 ${freeShape ? "grid-cols-2" : "grid-cols-1"}`}>
-                          <button type="button" onClick={() => { setKeepIn(true); setCrop(ei, NO_CROP, true); }} className={`btn !min-h-11 text-sm ${!c.r && c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{freeShape ? t("عبّي الشكل", "Fill the shape") : t("أكبر مربّع يعبّي الوجه", "Biggest box that fills the face")}</button>
-                          {freeShape && <button type="button" onClick={() => { const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, free ? { ...NO_CROP, r: [0, 0, 1, 1] } : cropFit(fw, fh, aspect), free ? keepIn : false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>}
+                          {freeShape && (
+                            <button type="button" onClick={() => { const on = !free; setFree(on); setCrop(ei, NO_CROP); }}
+                              className={`btn !min-h-12 text-sm font-black ${free ? "bg-amber-400 text-black" : "btn-ghost"}`}>{t("قص حر", "Freeform crop")}: {free ? t("شغّال", "On") : t("مطفي", "Off")}</button>
+                          )}
+                          <button type="button" onClick={() => setCrop(ei, freeShape && free ? { ...NO_CROP, r: [0, 0, 1, 1] } : NO_CROP)} className="btn btn-ghost !min-h-12 text-sm font-black">{t("وسّع المربّع على الصورة", "Fit crop box to picture")}</button>
                         </div>
-                        <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
-                          <span><b>{t("قص حر", "Free crop")}</b><span className="block text-xs text-muted">{freeShape ? t("اسحب الزاوية لأي اتجاه وبيتغيّر العرض والطول بحرّية. اللوحة بتاخد نفس شكل التحديد بالزبط.", "Drag a corner any way: width and height change freely. The print takes exactly the shape of your selection.") : t("هالشكل وجهه ثابت، فالمربّع بياخد نفس شكل الوجه، وبيكبر ويصغر ويتحرّك لكل الاتجاهات. هيك الصورة دايماً بتعبّي الوجه كلّه بلا فراغ.", "This shape has a fixed face, so the box keeps the face's proportions; it grows, shrinks and moves any way, and the photo always fills the whole face.")}</span></span>
-                          <input type="checkbox" disabled={!freeShape} checked={free && freeShape} onChange={(e) => { setFree(e.target.checked); if (!e.target.checked) setCrop(ei, NO_CROP, keepIn); }} className="h-5 w-5 accent-violet-500 disabled:opacity-40" />
-                        </label>
-                        <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
-                          <span><b>{t("خلّي المربّع على الصورة", "Keep the box on the photo")}</b><span className="block text-xs text-muted">{t("المربّع بيوقف عند حدود الصورة، ما بيطلع مكان فاضي", "The box stops at the photo's edges, no empty part")}</span></span>
-                          <input type="checkbox" checked={keepIn} onChange={(e) => { setKeepIn(e.target.checked); if (e.target.checked) setCrop(ei, c, true); }} className="h-5 w-5 accent-violet-500" />
-                        </label>
+                        <p className="mt-2 text-xs text-muted">{freeShape && free
+                          ? t("اسحب الزوايا لتغيّر الحجم، واسحب من جوّا المربّع لتحرّكه. البرواز بياخد شكل المربّع، واللي جوّاه بيعبّي الواجهة كلها.", "Drag a corner to resize, drag inside to move. The frame takes the box's shape; what is inside fills the whole face.")
+                          : t("اسحب الزوايا لتكبّر أو تصغّر، واسحب من جوّا المربّع لتحرّكه. المربّع بشكل وجه المجسم وما بيطلع برّا الصورة، فاللي جوّاه بيعبّي الواجهة كلها.", "Drag a corner to resize, drag inside to move. The box has the face's shape and stays on the photo, so what is inside fills the whole face.")}</p>
                       </>
                     )}
-                    <div className="mt-4" />
-                    <div dir="ltr" className="flex items-center gap-3">
-                      <button type="button" aria-label={t("صغّر", "Zoom out")} onClick={() => setCrop(ei, { z: c.z - 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">−</button>
-                      <label className="flex-1">
-                        <span className="mb-1 flex justify-between text-sm font-bold"><span dir="ltr">{Math.round(c.z * 100)}%</span><span>{t("تكبير", "Zoom")}</span></span>
-                        <input aria-label={t("تكبير", "Zoom")} type="range" min={40} max={300} value={Math.round(c.z * 100)} onChange={(e) => setCrop(ei, { z: +e.target.value / 100 })} className="w-full accent-violet-500" />
-                      </label>
-                      <button type="button" aria-label={t("كبّر", "Zoom in")} onClick={() => setCrop(ei, { z: c.z + 0.1 })} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-white/5 text-xl font-black">+</button>
-                    </div>
-                    <div className="mt-3 flex items-center gap-4">
-                      <div dir="ltr" className="grid grid-cols-3 gap-1">
-                        <span />{arrow(t("فوق", "Up"), "↑", 0, step)}<span />
-                        {arrow(t("يسار", "Left"), "←", -step, 0)}
-                        <button type="button" aria-label={t("بالنص", "Centre")} onClick={() => setCrop(ei, { x: 0, y: 0 })} className="grid h-11 w-11 place-items-center rounded-xl bg-white/5 text-xs text-muted">●</button>
-                        {arrow(t("يمين", "Right"), "→", step, 0)}
-                        <span />{arrow(t("تحت", "Down"), "↓", 0, -step)}<span />
-                      </div>
-                      <div className="flex-1 space-y-2 text-sm">
-                        <label className="block"><span className="font-bold">{t("يمين / يسار", "Left / right")}</span>
-                          <input dir="ltr" aria-label={t("يمين / يسار", "Left / right")} type="range" min={-100} max={100} value={Math.round(-c.x * 100)} onChange={(e) => setCrop(ei, { x: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
-                        <label className="block"><span className="font-bold">{t("فوق / تحت", "Up / down")}</span>
-                          <input dir="ltr" aria-label={t("فوق / تحت", "Up / down")} type="range" min={-100} max={100} value={Math.round(-c.y * 100)} onChange={(e) => setCrop(ei, { y: -e.target.value / 100 })} className="w-full accent-violet-500" /></label>
-                      </div>
-                    </div>
-                    <p className="mt-2 text-xs text-muted">{keepIn ? t("المربّع واقف على حدود الصورة. لتصغّر لحد 40% وتخلّي مكان فاضي، شيل علامة \"خلّي المربّع على الصورة\".", "The box stays on the photo. To zoom out to 40% with an empty margin, untick \"Keep the box on the photo\".") : t("صغّر لحد 40% أو كبّر لحد 300%. المكان الفاضي بيطلع فاتح ومضيء.", "Zoom from 40% to 300%. Any empty part prints plain and bright.")}</p>
                   </div>
                 );
               })()}
