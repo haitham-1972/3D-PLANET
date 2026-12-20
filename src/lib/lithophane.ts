@@ -9,10 +9,17 @@ const SIZE = 320;
 export const LITHO_TEX = SIZE; // size of the preview canvases (fixed)
 
 /** How the customer placed the photo: zoom z (0.4–3, below 1 leaves a bright margin), x / y from -1 (left / down) to 1 (right / up). */
-export type LithoCrop = { z: number; x: number; y: number };
+/** r (free crop): the chosen part of the photo [left, top, width, height] as fractions of the photo; it is fitted whole into the shape. */
+export type LithoCrop = { z: number; x: number; y: number; r?: [number, number, number, number] };
 export const NO_CROP: LithoCrop = { z: 1, x: 0, y: 0 };
 /** Part of a w×h photo to use for a picture of `aspect` (w/h): cover-crop, then zoom and move. */
 export function cropRect(w: number, h: number, aspect: number, c: LithoCrop = NO_CROP) {
+  if (c.r) {
+    // free crop: grow the chosen part to the shape's proportions around its centre (the extra prints plain and bright)
+    let sx = c.r[0] * w, sy = c.r[1] * h, sw = Math.max(1, c.r[2] * w), sh = Math.max(1, c.r[3] * h);
+    if (sw / sh > aspect) { const nh = sw / aspect; sy -= (nh - sh) / 2; sh = nh; } else { const nw = sh * aspect; sx -= (nw - sw) / 2; sw = nw; }
+    return [sx, sy, sw, sh] as const;
+  }
   let sw = w, sh = w / aspect; if (sh > h) { sh = h; sw = h * aspect; }
   sw /= c.z; sh /= c.z;
   // the photo can always move: at least half its width / height, past the edge the print stays plain (bright)
@@ -44,9 +51,19 @@ export function cropFromRect(w: number, h: number, aspect: number, cx: number, c
 }
 /** Keep the photo area on the photo: no empty (bright) part. Box at most as big as the photo allows. */
 export function clampCrop(w: number, h: number, aspect: number, c: LithoCrop): LithoCrop {
+  if (c.r) {
+    const rw = Math.min(1, Math.max(0.02, c.r[2])), rh = Math.min(1, Math.max(0.02, c.r[3]));
+    return { ...c, r: [Math.min(1 - rw, Math.max(0, c.r[0])), Math.min(1 - rh, Math.max(0, c.r[1])), rw, rh] };
+  }
   const [sx, sy, sw, sh] = cropRect(w, h, aspect, { ...c, z: Math.max(1, c.z) });
   const cx = Math.min(w - sw / 2, Math.max(sw / 2, sx + sw / 2)), cy = Math.min(h - sh / 2, Math.max(sh / 2, sy + sh / 2));
   return cropFromRect(w, h, aspect, cx, cy, sw);
+}
+/** The free-crop rectangle (fractions) that matches what a crop shows now. */
+export function cropToFree(w: number, h: number, aspect: number, c: LithoCrop): LithoCrop {
+  if (c.r) return c;
+  const [sx, sy, sw, sh] = cropRect(w, h, aspect, c);
+  return { ...c, r: [sx / w, sy / h, sw / w, sh / h] };
 }
 /** Crop that shows the whole photo inside the print (zoomed out, centred). */
 export function cropFit(w: number, h: number, aspect: number): LithoCrop {

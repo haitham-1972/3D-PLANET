@@ -47,9 +47,17 @@ export default function AiImageTo3D() {
   const [edit, setEdit] = useState(0);
   // keep the box on the photo (no empty bright part) unless the customer chose to show the whole photo
   const [keepIn, setKeepIn] = useState(true);
+  // free crop: the box's width and height change on their own (the chosen part is fitted whole into the shape)
+  const [free, setFree] = useState(true);
   const setCrop = (i: number, c: Partial<LithoCrop>, inside = keepIn) => setCrops((all) => all.map((x, k) => {
     if (k !== i) return x;
-    const n = { z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) };
+    const n: LithoCrop = { z: Math.min(3, Math.max(0.4, c.z ?? x.z)), x: Math.min(1, Math.max(-1, c.x ?? x.x)), y: Math.min(1, Math.max(-1, c.y ?? x.y)) };
+    if (c.r) n.r = c.r;
+    else if (x.r && !("z" in c && "x" in c && "y" in c)) {
+      // zoom / arrow buttons on a free crop: scale it around its centre, move it by part of its size
+      const [l, t, rw, rh] = x.r, f = x.z / n.z, cx = l + rw / 2 + ((n.x - x.x) * rw) / 2, cy = t + rh / 2 - ((n.y - x.y) * rh) / 2;
+      n.r = [cx - (rw * f) / 2, cy - (rh * f) / 2, rw * f, rh * f];
+    }
     const src = sources[i];
     if (!inside || !src) return n;
     const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
@@ -207,14 +215,18 @@ export default function AiImageTo3D() {
                     </div>
                     {src && (
                       <>
-                        <CropBox src={src} aspect={aspect} crop={c} onChange={(n) => setCrop(ei, n)}
+                        <CropBox src={src} aspect={aspect} crop={c} free={free} onChange={(n) => setCrop(ei, n)}
                           outline={shape === "heart" || shape === "star" ? shape : shape === "moon" ? "circle" : undefined} />
-                        <p className="mt-2 text-xs text-muted">{t("بالماوس: اسحب المربّع لتحرّكه، ودوّر العجلة لتكبّر أو تصغّر. بالكيبورد: اكبس عالصورة، بعدين الأسهم للتحريك و + / − للحجم. اللي جوّا المربّع هو اللي بينطبع.", "Mouse: drag the box to move it, scroll the wheel to resize. Keyboard: click the photo, then arrows to move and + / − to resize. What is inside the box gets printed.")}</p>
+                        <p className="mt-2 text-xs text-muted">{t("بالماوس: اسحب المربّع لتحرّكه بكل الاتجاهات، واسحب الزوايا أو نص الأطراف لتغيّر العرض والطول، ودوّر العجلة لتكبّر أو تصغّر. بالكيبورد: اكبس عالصورة، بعدين الأسهم للتحريك و + / − للحجم. اللي جوّا المربّع هو اللي بينطبع.", "Mouse: drag the box to move it, scroll the wheel to resize. Keyboard: click the photo, then arrows to move and + / − to resize. What is inside the box gets printed.")}</p>
                         <div className="mt-3 grid grid-cols-2 gap-2">
-                          <button type="button" onClick={() => { setKeepIn(true); setCrop(ei, NO_CROP, true); }} className={`btn !min-h-11 text-sm ${c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{t("عبّي الشكل", "Fill the shape")}</button>
-                          <button type="button" onClick={() => { setKeepIn(false); const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, cropFit(fw, fh, aspect), false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
+                          <button type="button" onClick={() => { setKeepIn(true); setCrop(ei, NO_CROP, true); }} className={`btn !min-h-11 text-sm ${!c.r && c.z === 1 && c.x === 0 && c.y === 0 ? "grad text-white" : "btn-ghost"}`}>{t("عبّي الشكل", "Fill the shape")}</button>
+                          <button type="button" onClick={() => { setKeepIn(false); const fw = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width, fh = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height; setCrop(ei, free ? { ...NO_CROP, r: [0, 0, 1, 1] } : cropFit(fw, fh, aspect), false); }} className="btn btn-ghost !min-h-11 text-sm">{t("الصورة كلها جوّا", "Fit whole picture")}</button>
                         </div>
                         <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
+                          <span><b>{t("قص حر", "Free crop")}</b><span className="block text-xs text-muted">{t("غيّر العرض والطول كل واحد لحالو، من الزوايا أو من نص الأطراف", "Change width and height separately, from the corners or the side handles")}</span></span>
+                          <input type="checkbox" checked={free} onChange={(e) => { setFree(e.target.checked); if (!e.target.checked) setCrop(ei, NO_CROP, keepIn); }} className="h-5 w-5 accent-violet-500" />
+                        </label>
+                        <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white/5 px-4 py-3 text-sm">
                           <span><b>{t("خلّي المربّع على الصورة", "Keep the box on the photo")}</b><span className="block text-xs text-muted">{t("المربّع بيوقف عند حدود الصورة، ما بيطلع مكان فاضي", "The box stops at the photo's edges, no empty part")}</span></span>
                           <input type="checkbox" checked={keepIn} onChange={(e) => { setKeepIn(e.target.checked); if (e.target.checked) setCrop(ei, c, true); }} className="h-5 w-5 accent-violet-500" />
                         </label>

@@ -3,18 +3,20 @@ import { useEffect, useRef, useState } from "react";
 import { cropRect, cropFromRect, type LithoCrop } from "@/lib/lithophane";
 
 type Rect = { x: number; y: number; w: number; h: number };
-type Drag = { mode: "move" | "corner"; corner: number; px: number; py: number; r: Rect; view: Rect };
+// handle: 0..3 corners (tl, tr, bl, br), 4..7 sides (t, r, b, l)
+type Drag = { mode: "move" | "handle"; hd: number; px: number; py: number; r: Rect; view: Rect };
 
 const H = 300;      // canvas height (css px)
-const HANDLE = 22;  // touch size of a corner handle
+const HANDLE = 22;  // touch size of a handle
 
 /**
- * The photo with a crop box on top, like a photo editor: drag inside the box to move it,
- * drag a corner to make it bigger or smaller. The box keeps the shape's proportions;
- * outside the photo the print stays plain (bright).
+ * The photo with a crop box on top, like a photo editor.
+ * Drag inside the box to move it (any direction), drag a corner or a side to resize.
+ * Free crop: width and height change on their own; the chosen part is fitted whole into the shape.
+ * Locked: the box keeps the shape's proportions.
  */
-export default function CropBox({ src, aspect, crop, onChange, outline }: {
-  src: CanvasImageSource; aspect: number; crop: LithoCrop; onChange: (c: LithoCrop) => void; outline?: "heart" | "star" | "circle";
+export default function CropBox({ src, aspect, crop, onChange, outline, free }: {
+  src: CanvasImageSource; aspect: number; crop: LithoCrop; onChange: (c: LithoCrop) => void; outline?: "heart" | "star" | "circle"; free: boolean;
 }) {
   const cv = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -23,17 +25,24 @@ export default function CropBox({ src, aspect, crop, onChange, outline }: {
   const [dragging, setDragging] = useState(false);
   const w = (src as HTMLImageElement).naturalWidth || (src as HTMLCanvasElement).width;
   const h = (src as HTMLImageElement).naturalHeight || (src as HTMLCanvasElement).height;
-  const [sx, sy, sw, sh] = cropRect(w, h, aspect, crop);
-  const box: Rect = { x: sx, y: sy, w: sw, h: sh };
+  const [px0, py0, pw0, ph0] = cropRect(w, h, aspect, crop);
+  const print: Rect = { x: px0, y: py0, w: pw0, h: ph0 };           // what the shape shows
+  const box: Rect = free && crop.r ? { x: crop.r[0] * w, y: crop.r[1] * h, w: crop.r[2] * w, h: crop.r[3] * h } : print; // what the customer drags
 
-  // what part of "photo space" the canvas shows: the photo and the box, with a little room; fixed while dragging
   const pad = (r: Rect, k: number): Rect => ({ x: r.x - r.w * k, y: r.y - r.h * k, w: r.w * (1 + 2 * k), h: r.h * (1 + 2 * k) });
   const union = (a: Rect, b: Rect): Rect => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; };
-  const liveView = pad(union({ x: 0, y: 0, w, h }, box), 0.06);
+  const liveView = pad(union(union({ x: 0, y: 0, w, h }, box), print), 0.05);
   const view = dragging && drag.current ? drag.current.view : liveView;
   const scale = Math.min(cssW / view.w, H / view.h);
   const ox = (cssW - view.w * scale) / 2 - view.x * scale, oy = (H - view.h * scale) / 2 - view.y * scale;
   const toScreen = (r: Rect) => ({ x: ox + r.x * scale, y: oy + r.y * scale, w: r.w * scale, h: r.h * scale });
+  const handles = (b: Rect) => [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h],
+    [b.x + b.w / 2, b.y], [b.x + b.w, b.y + b.h / 2], [b.x + b.w / 2, b.y + b.h], [b.x, b.y + b.h / 2]];
+
+  function emit(r: Rect) {
+    if (free) onChange({ ...crop, r: [r.x / w, r.y / h, r.w / w, r.h / h] });
+    else onChange(cropFromRect(w, h, aspect, r.x + r.w / 2, r.y + r.h / 2, r.w));
+  }
 
   useEffect(() => {
     const el = wrap.current; if (!el) return;
@@ -48,75 +57,85 @@ export default function CropBox({ src, aspect, crop, onChange, outline }: {
     const x = c.getContext("2d")!; x.setTransform(dpr, 0, 0, dpr, 0, 0);
     x.fillStyle = "#07070d"; x.fillRect(0, 0, cssW, H);
     const p = toScreen({ x: 0, y: 0, w, h });
-    x.globalAlpha = 0.4; x.drawImage(src, p.x, p.y, p.w, p.h); x.globalAlpha = 1;
-    const b = toScreen(box);
-    // inside the box: bright margin where there is no photo, then the photo at full strength
-    x.save(); x.beginPath(); x.rect(b.x, b.y, b.w, b.h); x.clip();
-    x.fillStyle = "#f4efe4"; x.fillRect(b.x, b.y, b.w, b.h);
-    x.drawImage(src, p.x, p.y, p.w, p.h);
+    x.globalAlpha = 0.35; x.drawImage(src, p.x, p.y, p.w, p.h); x.globalAlpha = 1;
+    const pr = toScreen(print), b = toScreen(box);
+    // print area: plain bright where there is no photo
+    x.save(); x.beginPath(); x.rect(pr.x, pr.y, pr.w, pr.h); x.clip();
+    x.fillStyle = "#f4efe4"; x.fillRect(pr.x, pr.y, pr.w, pr.h);
+    x.globalAlpha = free ? 0.55 : 1; x.drawImage(src, p.x, p.y, p.w, p.h); x.globalAlpha = 1;
+    x.restore();
+    // the chosen part at full strength
+    x.save(); x.beginPath(); x.rect(b.x, b.y, b.w, b.h); x.clip(); x.drawImage(src, p.x, p.y, p.w, p.h);
+    x.restore();
     if (outline) {
-      // dim what falls outside the printed outline
-      x.beginPath(); x.rect(b.x, b.y, b.w, b.h);
-      const cx = b.x + b.w / 2, cy = b.y + b.h / 2, r = Math.min(b.w, b.h) / 2;
+      x.save(); x.beginPath(); x.rect(pr.x, pr.y, pr.w, pr.h);
+      const cx = pr.x + pr.w / 2, cy = pr.y + pr.h / 2, r = Math.min(pr.w, pr.h) / 2;
       if (outline === "circle") x.arc(cx, cy, r * 0.98, 0, Math.PI * 2, true);
       else if (outline === "star") { for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 - (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r * 0.98; i ? x.lineTo(cx + rr * Math.cos(a), cy + rr * Math.sin(a)) : x.moveTo(cx + rr * Math.cos(a), cy + rr * Math.sin(a)); } }
       else { x.moveTo(cx, cy + r * 0.9); x.bezierCurveTo(cx - r * 1.3, cy, cx - r * 0.9, cy - r * 1.05, cx, cy - r * 0.45); x.bezierCurveTo(cx + r * 0.9, cy - r * 1.05, cx + r * 1.3, cy, cx, cy + r * 0.9); }
-      x.fillStyle = "rgba(7,7,13,.55)"; x.fill("evenodd");
+      x.fillStyle = "rgba(7,7,13,.55)"; x.fill("evenodd"); x.restore();
     }
-    x.restore();
-    // grid of thirds, border, corner handles
+    if (free) { x.setLineDash([6, 5]); x.strokeStyle = "rgba(255,255,255,.7)"; x.lineWidth = 1.5; x.strokeRect(pr.x, pr.y, pr.w, pr.h); x.setLineDash([]); }
     x.strokeStyle = "rgba(255,255,255,.35)"; x.lineWidth = 1; x.beginPath();
     for (let i = 1; i < 3; i++) { x.moveTo(b.x + (b.w * i) / 3, b.y); x.lineTo(b.x + (b.w * i) / 3, b.y + b.h); x.moveTo(b.x, b.y + (b.h * i) / 3); x.lineTo(b.x + b.w, b.y + (b.h * i) / 3); }
     x.stroke();
     x.strokeStyle = "#8b5cf6"; x.lineWidth = 2.5; x.strokeRect(b.x, b.y, b.w, b.h);
-    x.fillStyle = "#fff";
-    for (const [hx, hy] of [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]]) {
-      x.beginPath(); x.arc(hx, hy, 7, 0, Math.PI * 2); x.fill(); x.strokeStyle = "#8b5cf6"; x.lineWidth = 2.5; x.stroke();
-    }
+    handles(b).forEach(([hx, hy], i) => {
+      if (!free && i > 3) return;
+      x.beginPath(); x.fillStyle = "#fff";
+      if (i < 4) x.arc(hx, hy, 7, 0, Math.PI * 2); else x.rect(hx - 5, hy - 5, 10, 10);
+      x.fill(); x.strokeStyle = "#8b5cf6"; x.lineWidth = 2.5; x.stroke();
+    });
   });
 
   const at = (e: React.PointerEvent) => { const r = cv.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   function down(e: React.PointerEvent) {
+    cv.current!.focus();
     const [px, py] = at(e); const b = toScreen(box);
-    const corners = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]];
-    const ci = corners.findIndex(([hx, hy]) => Math.abs(px - hx) < HANDLE && Math.abs(py - hy) < HANDLE);
+    const hd = handles(b).findIndex(([hx, hy], i) => (free || i < 4) && Math.abs(px - hx) < HANDLE && Math.abs(py - hy) < HANDLE);
     const inside = px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
-    if (ci < 0 && !inside) { cv.current!.focus(); return; }
-    e.preventDefault(); cv.current!.focus(); cv.current!.setPointerCapture(e.pointerId);
-    drag.current = { mode: ci >= 0 ? "corner" : "move", corner: ci, px, py, r: box, view: liveView };
+    if (hd < 0 && !inside) return;
+    e.preventDefault(); cv.current!.setPointerCapture(e.pointerId);
+    drag.current = { mode: hd >= 0 ? "handle" : "move", hd, px, py, r: box, view: liveView };
     setDragging(true);
   }
   function move(e: React.PointerEvent) {
     const d = drag.current; if (!d) return;
     const [px, py] = at(e); const dx = (px - d.px) / scale, dy = (py - d.py) / scale;
-    if (d.mode === "move") {
-      onChange(cropFromRect(w, h, aspect, d.r.x + d.r.w / 2 + dx, d.r.y + d.r.h / 2 + dy, d.r.w));
-    } else {
-      // the opposite corner stays put; keep the shape's proportions
-      const left = d.corner % 2 === 0, top = d.corner < 2;
-      const fx = left ? d.r.x + d.r.w : d.r.x, fy = top ? d.r.y + d.r.h : d.r.y;
-      const gx = (left ? d.r.x : d.r.x + d.r.w) + dx, gy = (top ? d.r.y : d.r.y + d.r.h) + dy;
-      const nw = Math.max(Math.abs(gx - fx), Math.abs(gy - fy) * aspect, 8);
-      const nh = nw / aspect;
-      const cx = left ? fx - nw / 2 : fx + nw / 2, cy = top ? fy - nh / 2 : fy + nh / 2;
-      onChange(cropFromRect(w, h, aspect, cx, cy, nw));
+    const r = d.r;
+    if (d.mode === "move") return emit({ ...r, x: r.x + dx, y: r.y + dy }); // both directions together
+    const min = 12 / scale;
+    if (free) {
+      // each edge follows the pointer on its own
+      let l = r.x, t = r.y, rt = r.x + r.w, bt = r.y + r.h;
+      const L = [0, 2, 7].includes(d.hd), R = [1, 3, 5].includes(d.hd), T = [0, 1, 4].includes(d.hd), B = [2, 3, 6].includes(d.hd);
+      if (L) l = Math.min(rt - min, l + dx);
+      if (R) rt = Math.max(l + min, rt + dx);
+      if (T) t = Math.min(bt - min, t + dy);
+      if (B) bt = Math.max(t + min, bt + dy);
+      return emit({ x: l, y: t, w: rt - l, h: bt - t });
     }
+    // locked: the opposite corner stays put, keep the shape's proportions
+    const left = d.hd % 2 === 0, top = d.hd < 2;
+    const fx = left ? r.x + r.w : r.x, fy = top ? r.y + r.h : r.y;
+    const gx = (left ? r.x : r.x + r.w) + dx, gy = (top ? r.y : r.y + r.h) + dy;
+    const nw = Math.max(Math.abs(gx - fx), Math.abs(gy - fy) * aspect, min), nh = nw / aspect;
+    emit({ x: left ? fx - nw : fx, y: top ? fy - nh : fy, w: nw, h: nh });
   }
   function up() { drag.current = null; setDragging(false); }
-  // resize around the box centre (mouse wheel, + / − keys)
-  const resize = (f: number) => onChange(cropFromRect(w, h, aspect, box.x + box.w / 2, box.y + box.h / 2, box.w * f));
-  const nudge = (dx: number, dy: number) => onChange(cropFromRect(w, h, aspect, box.x + box.w / 2 + dx * box.w, box.y + box.h / 2 + dy * box.h, box.w));
+
+  // resize around the centre (mouse wheel, + / − keys) and nudge (arrow keys)
+  const resize = (f: number) => { const cx = box.x + box.w / 2, cy = box.y + box.h / 2; emit({ x: cx - (box.w * f) / 2, y: cy - (box.h * f) / 2, w: box.w * f, h: box.h * f }); };
+  const nudge = (dx: number, dy: number) => emit({ ...box, x: box.x + dx * box.w, y: box.y + dy * box.h });
   const latest = useRef(resize); latest.current = resize;
   useEffect(() => {
-    // wheel needs a non-passive listener so the page does not scroll while resizing
     const c = cv.current; if (!c) return;
     const wheel = (e: WheelEvent) => { e.preventDefault(); latest.current(Math.exp(Math.max(-0.25, Math.min(0.25, e.deltaY * 0.0015)))); };
     c.addEventListener("wheel", wheel, { passive: false });
     return () => c.removeEventListener("wheel", wheel);
   }, []);
   function key(e: React.KeyboardEvent) {
-    const s = e.shiftKey ? 0.1 : 0.02;
-    const k = e.key;
+    const s = e.shiftKey ? 0.1 : 0.02, k = e.key;
     if (k === "ArrowLeft") nudge(-s, 0); else if (k === "ArrowRight") nudge(s, 0);
     else if (k === "ArrowUp") nudge(0, -s); else if (k === "ArrowDown") nudge(0, s);
     else if (k === "+" || k === "=") resize(1 / 1.05); else if (k === "-" || k === "_") resize(1.05);
@@ -124,10 +143,17 @@ export default function CropBox({ src, aspect, crop, onChange, outline }: {
     e.preventDefault();
   }
 
+  const shown = { w: Math.round(Math.min(box.x + box.w, w) - Math.max(box.x, 0)), h: Math.round(Math.min(box.y + box.h, h) - Math.max(box.y, 0)) };
   return (
-    <div ref={wrap} className="overflow-hidden rounded-2xl border border-line focus-within:border-violet">
-      <canvas ref={cv} style={{ width: cssW, height: H, touchAction: "none", cursor: dragging ? "grabbing" : "grab" }}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key} tabIndex={0} aria-label="crop box" className="outline-none" />
+    <div>
+      <div ref={wrap} className="overflow-hidden rounded-2xl border border-line focus-within:border-violet">
+        <canvas ref={cv} style={{ width: cssW, height: H, touchAction: "none", cursor: dragging ? "grabbing" : "grab" }}
+          onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key} tabIndex={0} aria-label="crop box" data-box={(() => { const b = toScreen(box); return [b.x, b.y, b.w, b.h].map(Math.round).join(","); })()} className="outline-none" />
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
+        <div className="rounded-xl bg-white/5 px-3 py-2"><span className="block text-xs text-muted">التحديد · Selection</span><b dir="ltr" data-sel>{Math.max(0, shown.w)} × {Math.max(0, shown.h)} px</b></div>
+        <div className="rounded-xl bg-white/5 px-3 py-2"><span className="block text-xs text-muted">الصورة · Photo</span><b dir="ltr">{w} × {h} px</b></div>
+      </div>
     </div>
   );
 }
