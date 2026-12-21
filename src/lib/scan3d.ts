@@ -2,7 +2,7 @@
 /**
  * Customer photos / video -> printable 3D model.
  * The browser picks the best front (and back) view, shrinks it, sends it to
- * /api/scan3d (fal.ai Hunyuan3D, key on the server), polls until the model is
+ * /api/scan3d (fal.ai Meshy 7.5, Hunyuan3D as fallback; key on the server), polls until the model is
  * ready, then repairs + compresses the result with the same pipeline as uploads.
  */
 import { useEffect, useState } from "react";
@@ -62,24 +62,24 @@ async function shrinkFile(f: Blob): Promise<Blob> {
   const b = await shrink(bmp, bmp.width, bmp.height); bmp.close(); return b;
 }
 
-/** Front = first photo (or first video frame); back = the photo taken half-way round. */
-export async function pickViews(files: Blob[]): Promise<{ front: Blob; back?: Blob }> {
+/** Up to 4 views spread round the object (front, side, back, other side), in that order. */
+export async function pickViews(files: Blob[]): Promise<Blob[]> {
   const vid = files.find(isVideo);
-  if (vid) { const fr = await videoFrames(vid, 2); return { front: fr[0], back: fr[1] }; }
+  if (vid) return videoFrames(vid, 4);
   const imgs = files.filter((f) => !isVideo(f));
   if (!imgs.length) throw new Error("no_images");
-  const front = await shrinkFile(imgs[0]);
-  const back = imgs.length >= 8 ? await shrinkFile(imgs[Math.floor(imgs.length / 2)]) : undefined; // only a real walk-around has a true back view
-  return { front, back };
+  const n = Math.min(4, imgs.length);
+  const picks = Array.from({ length: n }, (_, i) => imgs[Math.floor((i * imgs.length) / n)]);
+  return Promise.all(picks.map(shrinkFile));
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function photosTo3D(files: Blob[], onStatus: (s: AIStatus) => void): Promise<{ mesh: Mesh; report: MeshReport; stl: Blob }> {
   onStatus({ phase: "prepare" });
-  const { front, back } = await pickViews(files);
+  const views = await pickViews(files);
   onStatus({ phase: "upload" });
-  const fd = new FormData(); fd.append("front", front, "front.jpg"); if (back) fd.append("back", back, "back.jpg");
+  const fd = new FormData(); views.forEach((v, i) => fd.append("view", v, `view${i + 1}.jpg`));
   const sub = await fetch("/api/scan3d", { method: "POST", body: fd });
   if (!sub.ok) { const j = await sub.json().catch(() => ({})); throw new Error(j.detail ? `${j.error}: ${j.detail}` : j.error || `submit_failed ${sub.status}`); }
   const { id } = await sub.json();
