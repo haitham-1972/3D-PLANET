@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type * as THREE from "three";
 import { useLang } from "@/lib/i18n";
 import { PIPELINE_STEPS, runPipeline, fixHoles, stlBlob, download, type PipelineResult } from "@/lib/scan";
@@ -19,6 +19,12 @@ import { processUpload, toGeometry, type MeshReport } from "@/lib/meshtools";
 import { MeshReportCard } from "@/components/MeshReportCard";
 import { LithoSide } from "@/components/LithoSide";
 import { whatsappLink } from "@/lib/config";
+
+/** True on a computer (mouse, no touch screen). False while rendering on the server. */
+const noop = () => () => {};
+function useDesktop() {
+  return useSyncExternalStore(noop, () => !window.matchMedia("(pointer: coarse)").matches, () => false);
+}
 
 async function askMotionPermission() {
   const D = (typeof DeviceOrientationEvent !== "undefined" ? DeviceOrientationEvent : null) as unknown as { requestPermission?: () => Promise<string> } | null;
@@ -94,6 +100,7 @@ function Steps({ stage }: { stage: Stage }) {
 
 function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: File[]) => void }) {
   const { t } = useLang();
+  const desktop = useDesktop();
   const tips = [
     ["sparkle", t("إضاءة جيدة بدون ظلال قوية", "Good, even light, no harsh shadows")],
     ["refresh", t("لف حول الغرض ببطء دورة كاملة", "Walk slowly around the object, one full circle")],
@@ -127,6 +134,7 @@ function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: File[])
         </div>
         <p className="mt-3 text-sm text-muted">{t(`للمسح من الصور: ${MIN_PHOTOS} صورة على الأقل من كل الجهات، أو فيديو تلف فيه حول الغرض.`, `To scan from photos: at least ${MIN_PHOTOS} photos from all sides, or a video walking around the object.`)}</p>
         <p className="mt-4 text-sm text-muted">{t("المعاينة مجانية. بتدفع بس إذا قررت تطبع.", "Preview is free. You only pay if you decide to print.")}</p>
+        {desktop && <div className="mt-4"><PhoneQR /></div>}
       </div>
     </div>
   );
@@ -143,33 +151,51 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
   const [frameCount, setFrameCount] = useState(0);
   const lastAlpha = useRef<{ a: number; t: number } | null>(null);
   const usingSensor = useRef(false);
+  const thumbC = useRef<HTMLCanvasElement | null>(null);
+  const lastThumb = useRef<Float32Array | null>(null);
+  // how coverage is measured: the phone's motion sensor, or (no sensor / computer) how much the camera view changes
+  const [mode, setMode] = useState<"detect" | "sensor" | "motion">("detect");
+  const desktop = useDesktop();
   const binsRef = useRef(bins); binsRef.current = bins;
 
   const grab = useCallback(() => {
     const v = video.current;
-    if (!v || !v.videoWidth) return { dark: false };
+    if (!v || !v.videoWidth) return { dark: false, moved: 0 };
     canvas.current ??= document.createElement("canvas");
     const c = canvas.current; c.width = 640; c.height = Math.round((640 * v.videoHeight) / v.videoWidth);
     const ctx = c.getContext("2d")!; ctx.drawImage(v, 0, 0, c.width, c.height);
     const d = ctx.getImageData(c.width / 2 - 40, c.height / 2 - 40, 80, 80).data;
     let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
     c.toBlob((b) => { if (b) { framesRef.current.push(b); setFrameCount(framesRef.current.length); } }, "image/jpeg", 0.85);
-    return { dark: sum / (d.length / 4) / 3 < 45 };
+    // tiny gray copy to tell whether the view changed since the last frame
+    thumbC.current ??= document.createElement("canvas");
+    const tc = thumbC.current; tc.width = 32; tc.height = 24;
+    const tx = tc.getContext("2d", { willReadFrequently: true })!; tx.drawImage(c, 0, 0, 32, 24);
+    const td = tx.getImageData(0, 0, 32, 24).data; const g = new Float32Array(32 * 24);
+    for (let i = 0; i < g.length; i++) g[i] = (td[i * 4] + td[i * 4 + 1] + td[i * 4 + 2]) / 3;
+    let moved = 0;
+    if (lastThumb.current) { let diff = 0; for (let i = 0; i < g.length; i++) diff += Math.abs(g[i] - lastThumb.current[i]); moved = diff / g.length; }
+    lastThumb.current = g;
+    return { dark: sum / (d.length / 4) / 3 < 45, moved };
   }, []);
 
-  const mark = useCallback((bin: number) => {
+  const mark = useCallback((bin: number, grabbed?: { dark: boolean }) => {
     if (binsRef.current[bin]) return;
     setBins((b) => { const n = [...b]; n[bin] = true; return n; });
-    const { dark } = grab();
+    const { dark } = grabbed ?? grab();
     if (dark) setHint({ ar: "المكان معتم، زيد الإضاءة", en: "Too dark, add more light" });
   }, [grab]);
+  const markNext = useCallback((grabbed?: { dark: boolean }) => {
+    const next = binsRef.current.findIndex((b) => !b);
+    if (next !== -1) mark(next, grabbed);
+  }, [mark]);
 
   // camera
   useEffect(() => {
     let stream: MediaStream | null = null;
     (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 } }, audio: false });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } }, audio: false });
         if (video.current) { video.current.srcObject = stream; await video.current.play().catch(() => {}); }
         setCam("on");
       } catch { setCam("denied"); }
@@ -181,7 +207,7 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
   useEffect(() => {
     const onOri = (e: DeviceOrientationEvent) => {
       if (e.alpha == null) return;
-      usingSensor.current = true;
+      if (!usingSensor.current) { usingSensor.current = true; setMode("sensor"); }
       const now = performance.now();
       const prev = lastAlpha.current;
       if (prev) {
@@ -196,29 +222,26 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
     return () => window.removeEventListener("deviceorientation", onOri);
   }, [mark]);
 
-  // no sensor (desktop / permission): simulate walking at a steady pace
-  useEffect(() => {
-    if (cam === "starting") return;
-    let i = 0;
-    const id = setInterval(() => {
-      if (usingSensor.current) return;
-      const next = binsRef.current.findIndex((b) => !b);
-      if (next === -1) return clearInterval(id);
-      mark(next); i++;
-      const cycle = [
-        null, null, { ar: "قرّب شوي", en: "Move closer" }, null, null, { ar: "على مهلك، امشِ أبطأ", en: "Go slow" },
-        null, null, { ar: "بعّد شوي", en: "Move further" }, null, { ar: "ممتاز، كمّل", en: "Great, keep going" },
-      ];
-      const h = cycle[i % cycle.length]; if (h) setHint(h);
-    }, 550);
-    return () => clearInterval(id);
-  }, [cam, mark]);
-
+  // no motion sensor after a moment (computer, or the phone did not allow it): measure coverage by how much the view changes
   useEffect(() => {
     if (cam !== "on") return;
-    const id = setInterval(() => { if (framesRef.current.length < 120 && !binsRef.current.every(Boolean)) grab(); }, 700);
+    const id = setTimeout(() => { if (!usingSensor.current) setMode("motion"); }, 2500);
+    return () => clearTimeout(id);
+  }, [cam]);
+
+  // take frames while scanning; without the sensor, each clearly new view fills the next part of the circle
+  useEffect(() => {
+    if (cam !== "on") return;
+    const id = setInterval(() => {
+      if (framesRef.current.length >= 120 || binsRef.current.every(Boolean)) return;
+      const r = grab();
+      if (mode === "motion" && r.moved > 7) markNext(r);
+      else if (mode === "motion" && r.moved > 0 && r.moved < 2) setHint({ ar: "لف الغرض أو حرّك الكاميرا حواليه", en: "Turn the object or move the camera around it" });
+    }, 700);
     return () => clearInterval(id);
-  }, [cam, grab]);
+  }, [cam, grab, mode, markNext]);
+
+  const shoot = () => markNext(grab());
 
   useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(null), 2200); return () => clearTimeout(id); }, [hint]);
 
@@ -234,8 +257,8 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
           <div className="absolute inset-0 grid place-items-center bg-gradient-to-b from-[#161a4a] to-[#0b0d27] p-6 text-center">
             <div>
               <Icon name="camera" className="mx-auto h-10 w-10 text-muted" />
-              <p className="mt-2 font-bold">{cam === "starting" ? t("جاري فتح الكاميرا…", "Opening camera…") : t("الكاميرا غير متاحة هنا: منعرض مسح تجريبي", "Camera not available here: showing a demo scan")}</p>
-              {cam === "denied" && <p className="mt-1 text-sm text-muted">{t("افتح الموقع من تلفونك واسمح بالكاميرا للمسح الحقيقي", "Open the site on your phone and allow the camera for a real scan")}</p>}
+              <p className="mt-2 font-bold">{cam === "starting" ? t("جاري فتح الكاميرا…", "Opening camera…") : t("الكاميرا غير متاحة هنا", "No camera available here")}</p>
+              {cam === "denied" && <p className="mt-1 text-sm text-muted">{t("افتح الصفحة من تلفونك واسمح بالكاميرا، أو ارفع صور أو فيديو للغرض", "Open this page on your phone and allow the camera, or upload photos or a video of the object")}</p>}
             </div>
           </div>
         )}
@@ -279,6 +302,13 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
           </div>
           <p className="mt-3 text-sm text-muted">{t(`تم التقاط ${frameCount} لقطة`, `${frameCount} frames captured`)}</p>
         </div>
+        {cam === "on" && mode === "motion" && (
+          <button type="button" onClick={shoot} disabled={ready} className="btn btn-ghost w-full text-lg disabled:opacity-50">
+            <Icon name="camera" />{t("التقط صورة", "Take a photo")}
+          </button>
+        )}
+        {cam === "on" && mode === "motion" && <p className="text-sm text-muted">{t("لف الغرض قدّام الكاميرا شوي شوي، أو اكبس \"التقط صورة\" بعد كل لفّة.", "Turn the object slowly in front of the camera, or press \"Take a photo\" after each turn.")}</p>}
+        {desktop && <PhoneQR />}
         <div className="grid grid-cols-3 gap-2 text-center text-sm font-bold">
           {[["على مهلك", "Go slow"], ["قرّب", "Move closer"], ["بعّد", "Move further"]].map(([a, e]) => (
             <span key={e} className={`rounded-2xl border px-2 py-3 ${hint?.en === e ? "border-cyan bg-cyan/15 text-cyan" : "border-line bg-white/5 text-muted"}`}>{t(a, e)}</span>
@@ -288,6 +318,26 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
           <Icon name="upload" />{t("ارفع المسح", "Upload")}
         </button>
         <button onClick={onCancel} className="btn btn-ghost w-full">{t("إلغاء", "Cancel")}</button>
+      </div>
+    </div>
+  );
+}
+
+/** On a computer: a QR code that opens this same page on the phone, where the real 360° scan works. */
+function PhoneQR() {
+  const { t } = useLang();
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let live = true;
+    import("qrcode").then((Q) => Q.toDataURL(window.location.href, { margin: 1, width: 240, color: { dark: "#0b0d27", light: "#ffffff" } })).then((u) => { if (live) setSrc(u); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return (
+    <div className="flex items-center gap-4 rounded-3xl border border-violet/50 bg-card p-4">
+      {src ? <img src={src} alt="" className="h-28 w-28 shrink-0 rounded-xl bg-white p-1" /> : <span className="h-28 w-28 shrink-0 rounded-xl bg-white/10" />} {/* eslint-disable-line @next/next/no-img-element */}
+      <div>
+        <b className="block">{t("المسح 360° بيشتغل أحسن من التلفون", "The 360° scan works best on a phone")}</b>
+        <p className="mt-1 text-sm text-muted">{t("وجّه كاميرا تلفونك (آيفون أو أندرويد) على الرمز، والصفحة بتفتح عندك مباشرة.", "Point your phone camera (iPhone or Android) at the code and this page opens on it.")}</p>
       </div>
     </div>
   );
