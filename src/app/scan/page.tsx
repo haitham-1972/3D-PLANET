@@ -11,7 +11,6 @@ import { useRouter } from "next/navigation";
 import { photosTo3D, useAIReady, sendToLithophane, type AIStatus } from "@/lib/scan3d";
 import { PageHero } from "@/components/Section";
 import { Icon } from "@/components/Icon";
-import { ScanLivePreview } from "@/components/ScanLivePreview";
 import { ModelViewer } from "@/components/ModelViewer";
 import { PrintQuote } from "@/components/PrintQuote";
 import Link from "next/link";
@@ -40,7 +39,7 @@ const BINS = 36; // 10° each
 
 export default function ScanPage() {
   const { t } = useLang();
-  const [stage, setStage] = useState<Stage>("intro");
+  const [stage, setStage] = useState<Stage>("capture");
   const [frames, setFrames] = useState<Blob[]>([]);
   const [result, setResult] = useState<PipelineResult | null>(null);
   const [model, setModel] = useState<Model3D | null>(null);
@@ -57,7 +56,7 @@ export default function ScanPage() {
         const r = await processUpload(mesh, () => {});
         if (r.kind !== "mesh") throw new Error(r.kind);
         setModel({ geo: toGeometry(r.mesh), name: mesh.name, stl: r.stl, report: r.report }); setStage("model");
-      } catch { setErr(t("ما قدرنا نقرأ الملف. جرّب STL أو 3MF أو OBJ.", "We couldn't read that file. Try STL, 3MF or OBJ.")); setStage("intro"); }
+      } catch { setErr(t("ما قدرنا نقرأ الملف. جرّب STL أو 3MF أو OBJ.", "We couldn't read that file. Try STL, 3MF or OBJ.")); setStage("capture"); }
       return;
     }
     setFrames(files);
@@ -72,12 +71,11 @@ export default function ScanPage() {
       </PageHero>
       <div className="mx-auto max-w-7xl px-4 py-8">
         {err && <p className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 font-bold text-amber-200">{err}</p>}
-        {stage === "intro" && <Intro onStart={() => { askMotionPermission(); setStage("capture"); }} onFiles={onFiles} />}
-        {stage === "few" && <PhotosReady files={frames as File[]} ai={ai} onConvert={() => setStage("ai")} onDemo={() => setStage("processing")} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("intro")} onFiles={onFiles} />}
+        {stage === "few" && <PhotosReady files={frames as File[]} ai={ai} onConvert={() => setStage("ai")} onDemo={() => setStage("processing")} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("capture")} onFiles={onFiles} />}
         {stage === "model" && model && <ScanStatus state="done" />}
-        {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setFrames([]); setStage("intro"); }} />}
-        {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage(ai === "ready" ? "ai" : "processing"); }} />}
-        {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel({ ...m, photo: frames.find((f) => !f.type.startsWith("video/")) }); setStage("model"); }} onFail={(e) => { setErr(e); setStage("intro"); }} />}
+        {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setFrames([]); setStage("capture"); }} />}
+        {stage === "capture" && <Capture onFiles={onFiles} onUpload={(f) => { setFrames(f); setStage(ai === "ready" ? "ai" : "processing"); }} />}
+        {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel({ ...m, photo: frames.find((f) => !f.type.startsWith("video/")) }); setStage("model"); }} onFail={(e) => { setErr(e); setStage("capture"); }} />}
         {stage === "processing" && (model === null && frames.length ? <Processing frames={frames} onDone={(r) => { setResult(r); setStage("result"); }} /> : <div className="grid place-items-center rounded-3xl border border-line bg-card p-10 font-black"><span className="h-8 w-8 animate-spin rounded-full border-4 border-cyan border-t-transparent" /><span className="mt-3">{t("جاري معالجة الملف…", "Processing your file…")}</span></div>)}
         {stage === "result" && result && <Result result={result} onRescan={() => { setResult(null); setFrames([]); setStage("capture"); }} />}
       </div>
@@ -98,48 +96,6 @@ function Steps({ stage }: { stage: Stage }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: File[]) => void }) {
-  const { t } = useLang();
-  const desktop = useDesktop();
-  const tips = [
-    ["sparkle", t("إضاءة جيدة بدون ظلال قوية", "Good, even light, no harsh shadows")],
-    ["refresh", t("لف حول الغرض ببطء دورة كاملة", "Walk slowly around the object, one full circle")],
-    ["eye", t("خلي الغرض بنص الشاشة دايماً", "Keep the object centred on screen")],
-    ["layers", t("دورة ثانية من فوق للتفاصيل", "Second lap from above for detail")],
-  ];
-  return (
-    <div className="grid items-center gap-8 lg:grid-cols-2">
-      <div className="relative grid aspect-square max-h-[460px] place-items-center overflow-hidden rounded-[2rem] border border-line bg-gradient-to-b from-[#161a4a] to-[#0b0d27]">
-        <ScanLivePreview bins={Array(BINS).fill(true)} className="absolute inset-0" />
-        <span className="chip absolute top-4 start-4 bg-emerald-500/15 text-emerald-300"><span className="h-2 w-2 rounded-full bg-emerald-400" />{t("يعمل", "Working")}</span>
-      </div>
-      <div>
-        <ul className="space-y-3">
-          {tips.map(([i, s]) => (
-            <li key={s} className="flex items-center gap-3 rounded-2xl border border-line bg-card px-4 py-3 font-semibold">
-              <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/5 text-cyan"><Icon name={i} /></span>{s}
-            </li>
-          ))}
-        </ul>
-        <div className="mt-6 flex flex-wrap gap-3">
-          <button onClick={onStart} className="btn btn-primary text-lg"><Icon name="camera" />{t("افتح الكاميرا وابدأ", "Open camera & start")}</button>
-          <label className="btn btn-ghost cursor-pointer">
-            <Icon name="image" />{t("ارفع صور / فيديو", "Upload photos / video")}
-            <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
-          </label>
-          <label className="btn btn-ghost cursor-pointer">
-            <Icon name="upload" />{t("ارفع ملف 3D (STL / OBJ / 3MF)", "Upload a 3D file (STL / OBJ / 3MF)")}
-            <input type="file" className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
-          </label>
-        </div>
-        <p className="mt-3 text-sm text-muted">{t(`للمسح من الصور: ${MIN_PHOTOS} صورة على الأقل من كل الجهات، أو فيديو تلف فيه حول الغرض.`, `To scan from photos: at least ${MIN_PHOTOS} photos from all sides, or a video walking around the object.`)}</p>
-        <p className="mt-4 text-sm text-muted">{t("المعاينة مجانية. بتدفع بس إذا قررت تطبع.", "Preview is free. You only pay if you decide to print.")}</p>
-        {desktop && <div className="mt-4"><PhoneQR /></div>}
-      </div>
-    </div>
   );
 }
 
@@ -164,11 +120,11 @@ function analyse(src: HTMLCanvasElement, tc: HTMLCanvasElement, last: Float32Arr
   return { live, g, moved };
 }
 
-function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: Blob[]) => void }) {
+function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload: (f: Blob[]) => void }) {
   const { t } = useLang();
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
-  const [cam, setCam] = useState<"starting" | "on" | "denied">("starting");
+  const [cam, setCam] = useState<"off" | "starting" | "on" | "denied">("off");
   const [scanning, setScanning] = useState(false);
   const [bins, setBins] = useState<boolean[]>(() => Array(BINS).fill(false));
   const [hint, setHint] = useState<{ ar: string; en: string } | null>(null);
@@ -212,18 +168,21 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
     if (next !== -1) mark(next, shot);
   }, [mark]);
 
-  // camera (prefers the back camera, takes any)
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } }, audio: false });
-        if (video.current) { video.current.srcObject = stream; await video.current.play().catch(() => {}); }
-        setCam("on");
-      } catch { setCam("denied"); }
-    })();
-    return () => stream?.getTracks().forEach((tr) => tr.stop());
-  }, []);
+  // camera opens on "Start scan" (prefers the back camera, takes any); stops when leaving the page
+  const stream = useRef<MediaStream | null>(null);
+  const openCam = async () => {
+    setCam("starting");
+    try {
+      stream.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } }, audio: false });
+      const v = video.current;
+      if (v) {
+        v.srcObject = stream.current; await v.play().catch(() => {});
+        if (!v.videoWidth) await new Promise((r) => { v.addEventListener("loadeddata", r, { once: true }); setTimeout(r, 1500); });
+      }
+      setCam("on"); return true;
+    } catch { setCam("denied"); return false; }
+  };
+  useEffect(() => () => stream.current?.getTracks().forEach((tr) => tr.stop()), []);
 
   // motion sensor -> 360° coverage + "go slow" (only while scanning)
   useEffect(() => {
@@ -263,7 +222,11 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
 
   useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(null), 2200); return () => clearTimeout(id); }, [hint]);
 
-  const start = async () => { await askMotionPermission(); setScanning(true); markNext(look(true)); };
+  const start = async () => {
+    const motion = askMotionPermission(); // must be asked inside the tap on iPhone
+    if (cam !== "on" && !(await openCam())) return;
+    await motion; setScanning(true); markNext(look(true));
+  };
   const shoot = () => markNext(look(true));
 
   const covered = bins.filter(Boolean).length;
@@ -291,7 +254,7 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
           <div className="absolute inset-0 grid place-items-center bg-gradient-to-b from-[#161a4a] to-[#0b0d27] p-6 text-center">
             <div>
               <Icon name="camera" className="mx-auto h-10 w-10 text-muted" />
-              <p className="mt-2 font-bold">{cam === "starting" ? t("جاري فتح الكاميرا…", "Opening camera…") : t("الكاميرا غير متاحة هنا", "No camera available here")}</p>
+              <p className="mt-2 font-bold">{cam === "off" ? t("حط الغرض قدامك واكبس \"ابدأ المسح\"", "Put the object in front of you and press \"Start scan\"") : cam === "starting" ? t("جاري فتح الكاميرا…", "Opening camera…") : t("الكاميرا غير متاحة هنا", "No camera available here")}</p>
               {cam === "denied" && <p className="mt-1 text-sm text-muted">{t("اسمح للموقع باستعمال الكاميرا، أو ارفع صور أو فيديو للغرض", "Allow the camera for this site, or upload photos or a video of the object")}</p>}
             </div>
           </div>
@@ -340,14 +303,23 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
           <p className="mt-1 text-xs text-muted">{t(`${covered} صور ملتقطة · بتلزم ${MIN_SHOTS} على الأقل، وكل ما زادت بتطلع أدق`, `${covered} photos · at least ${MIN_SHOTS} needed, more gives more detail`)}</p>
         </div>
         {!scanning
-          ? <button type="button" onClick={start} disabled={cam !== "on"} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{t("ابدأ المسح", "Start scan")}</button>
+          ? <button type="button" onClick={start} disabled={cam === "starting"} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{t("ابدأ المسح", "Start scan")}</button>
           : <button type="button" onClick={shoot} disabled={ready} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{t("التقط صورة", "Take a photo")}</button>}
         <button type="button" disabled={!canUpload} onClick={() => onUpload(framesRef.current)} className="btn btn-primary w-full text-lg disabled:opacity-40">
           {t("OK · ابنِ المجسم", "OK · Build the model")}
         </button>
         <p className="flex items-center justify-center gap-1.5 rounded-xl bg-white/5 py-2 text-xs text-muted"><Icon name="lock" className="h-3.5 w-3.5" />{t("مقفل · بتشوف المجسم بدون تنزيل الملف", "Locked · You see the model, no file download")}</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="btn btn-ghost cursor-pointer text-sm">
+            <Icon name="image" />{t("ارفع صور / فيديو", "Upload photos / video")}
+            <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
+          </label>
+          <label className="btn btn-ghost cursor-pointer text-sm">
+            <Icon name="upload" />{t("ارفع ملف 3D (STL / OBJ / 3MF)", "Upload a 3D file (STL / OBJ / 3MF)")}
+            <input type="file" className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
+          </label>
+        </div>
         {desktop && <PhoneQR />}
-        <button onClick={onCancel} className="btn btn-ghost w-full">{t("إلغاء", "Cancel")}</button>
       </div>
     </div>
     </>
