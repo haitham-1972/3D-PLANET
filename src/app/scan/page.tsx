@@ -123,6 +123,18 @@ function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: File[])
         </ul>
         <div className="mt-6 flex flex-wrap gap-3">
           <button onClick={onStart} className="btn btn-primary text-lg"><Icon name="camera" />{t("افتح الكاميرا وابدأ", "Open camera & start")}</button>
+          {!desktop && (
+            <>
+              <label className="btn btn-ghost cursor-pointer">
+                <Icon name="camera" />{t("صوّر فيديو حوالين الغرض", "Record a video around it")}
+                <input type="file" accept="video/*" capture="environment" className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
+              </label>
+              <label className="btn btn-ghost cursor-pointer">
+                <Icon name="camera" />{t("صوّر صورة", "Take a photo")}
+                <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
+              </label>
+            </>
+          )}
           <label className="btn btn-ghost cursor-pointer">
             <Icon name="image" />{t("ارفع صور / فيديو", "Upload photos / video")}
             <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
@@ -561,6 +573,8 @@ function AIProcessing({ frames, onDone, onFail }: { frames: Blob[]; onDone: (m: 
         .then((r) => onDone({ geo: toGeometry(r.mesh), name: "ai-scan.stl", stl: r.stl, report: r.report, ai: true }))
         .catch((e: Error) => onFail(e.message === "daily_limit"
           ? t("وصلت للحد اليومي للمعاينات المجانية. جرّب بكرة أو راسلنا على واتساب.", "You reached today's free preview limit. Try tomorrow or message us on WhatsApp.")
+          : e.message === "video_unreadable"
+          ? t("ما قدرنا نقرأ الفيديو على هالتلفون. صوّر 4 صور أو أكثر من كل الجهات بدل الفيديو.", "We couldn't read the video on this phone. Take 4 or more photos from all sides instead.")
           : t("ما قدرنا نعمل مجسم من الصورة. جرّب صورة أوضح: الغرض بالنص، خلفية بسيطة، إضاءة جيدة.", "We couldn't build a model from that photo. Try a clearer one: object centred, plain background, good light.") + ` (${e.message})`));
     }
     return () => clearInterval(iv);

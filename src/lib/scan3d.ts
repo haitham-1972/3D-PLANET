@@ -36,18 +36,35 @@ const DEFAULT_SIZE_MM = 100; // AI models have no real size: start at 10 cm, the
 
 const isVideo = (f: Blob) => f.type.startsWith("video/") || (f instanceof File && /\.(mp4|mov|webm)$/i.test(f.name));
 
+/** Wait for a media event, or give up after ms (some phones never fire it). */
+function once(el: HTMLMediaElement, ev: string, ms: number) {
+  return new Promise<void>((res, rej) => {
+    const t = setTimeout(() => { el.removeEventListener(ev, ok); rej(new Error("video_unreadable")); }, ms);
+    const ok = () => { clearTimeout(t); el.removeEventListener(ev, ok); res(); };
+    el.addEventListener(ev, ok);
+  });
+}
+
 async function videoFrames(file: Blob, count: number): Promise<Blob[]> {
   const v = document.createElement("video");
-  v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file);
-  await new Promise((r, j) => { v.onloadedmetadata = r; v.onerror = j; });
-  const out: Blob[] = [];
-  for (let i = 0; i < count; i++) {
-    v.currentTime = (v.duration * (i + 0.5)) / count;
-    await new Promise((r) => (v.onseeked = r));
-    out.push(await shrink(v, v.videoWidth, v.videoHeight));
-  }
-  URL.revokeObjectURL(v.src);
-  return out;
+  v.muted = true; v.playsInline = true; v.preload = "auto";
+  v.setAttribute("muted", ""); v.setAttribute("playsinline", "");
+  v.src = URL.createObjectURL(file);
+  try {
+    v.load();
+    await once(v, "loadeddata", 20000);
+    // iPhone Safari only seeks a video that has started playing once
+    try { await v.play(); v.pause(); } catch { /* not allowed: seeking usually still works */ }
+    let dur = v.duration;
+    if (!isFinite(dur) || dur <= 0) { v.currentTime = 1e7; await once(v, "seeked", 8000).catch(() => {}); dur = v.currentTime || 1; }
+    const out: Blob[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = (dur * (i + 0.5)) / count;
+      if (Math.abs(v.currentTime - t) > 0.01) { v.currentTime = t; await once(v, "seeked", 8000); }
+      out.push(await shrink(v, v.videoWidth, v.videoHeight));
+    }
+    return out;
+  } finally { URL.revokeObjectURL(v.src); }
 }
 
 async function shrink(src: CanvasImageSource, w: number, h: number, max = 1280): Promise<Blob> {
