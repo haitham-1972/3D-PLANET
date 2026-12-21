@@ -76,7 +76,17 @@ export default function AiImageTo3D() {
   };
   const setCrop = (i: number, c: Partial<LithoCrop>, inside = keepIn) => setCrops((all) => all.map((x, k) => (k === i ? normCrop(i, x, c, inside) : x)));
   const [stlBusy, setStlBusy] = useState(false);
+  // the customer gets one free STL download (per device); after that it locks with a notice
+  const DL_KEY = "3dp_litho_dl";
+  const [dlLocked, setDlLocked] = useState(false);
+  const takeDownload = () => {
+    let used = false;
+    try { used = localStorage.getItem(DL_KEY) === "1"; localStorage.setItem(DL_KEY, "1"); } catch {}
+    setDlLocked(true);
+    return !used;
+  };
   async function downloadSTL() {
+    if (dlLocked || !takeDownload()) return;
     setStlBusy(true);
     try {
       const sides = shape === "lamp" ? [0, 1, 2, 3] : [0]; // the lamp prints as 4 separate panels
@@ -198,7 +208,7 @@ export default function AiImageTo3D() {
                 ? <><span className="font-bold">{t("هيك بيطلع مع الضو من الخلف", "How it looks lit from behind")}</span><span className="flex items-center gap-3 text-muted">{sources.some(Boolean) && <span className={`flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-xs font-bold ${updating ? "text-violet" : "text-emerald-400"}`}><span className={`h-2 w-2 rounded-full ${updating ? "animate-pulse bg-violet" : "bg-emerald-400"}`} />{updating ? t("عم نحدّث المجسم…", "Updating model…") : t("المجسم محدّث", "Model up to date")}</span>}{t("اسحب للتدوير", "Drag to rotate")}</span></>
                 : <>
                     <span className="text-muted">{p(lithoDims(shape, sizeMM, dimsRect))} · <span dir="ltr">{LITHO.thinnest}–{LITHO.thickest} mm · {t("دقة", "detail")} {+lithoRes(shape === "lamp" ? "panel" : shape, sizeMM).toFixed(2)} mm{panel ? ` · ${(panel.getAttribute("position").count / 3 / 1000).toFixed(0)}K tris` : ""}</span>{!panel && ` · ${t("عم نجهّز المجسم…", "Building the model…")}`}</span>
-                    {panel && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" onClick={() => download(stlBlob(panel), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${side + 1}` : ""}.stl`)}><Icon name="download" className="h-4 w-4" />STL</button>}
+                    {panel && <button className="btn btn-ghost !min-h-9 !px-3 text-sm" disabled={dlLocked} onClick={() => takeDownload() && download(stlBlob(panel), `3dplanet-lithophane-${shape}${shape === "lamp" ? `-side${side + 1}` : ""}.stl`)}><Icon name="download" className="h-4 w-4" />STL</button>}
                   </>}
             </div>
           </div>
@@ -279,10 +289,11 @@ export default function AiImageTo3D() {
           </div>
 
           {/* STL */}
-          <button onClick={downloadSTL} disabled={stlBusy} className="btn btn-ghost w-full text-lg disabled:opacity-60">
+          <button onClick={downloadSTL} disabled={stlBusy || dlLocked} className="btn btn-ghost w-full text-lg disabled:opacity-60">
             {stlBusy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <Icon name="download" />}
             {stlBusy ? t("عم نجهّز ملف STL…", "Preparing STL…") : shape === "lamp" ? t("حوّل لـ STL ونزّل (4 ملفات)", "Convert to STL and download (4 files)") : t("حوّل لـ STL ونزّل", "Convert to STL and download")}
           </button>
+          {dlLocked && <p className="mt-2 flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-400/10 p-2.5 text-center text-sm text-amber-200"><Icon name="lock" className="h-4 w-4 shrink-0" />{t("نزّلت الملف مرة. التنزيل مقفل هلق، اطلب الطباعة وإحنا منطبعها إلك.", "You already downloaded the file once. Downloads are locked now; order the print and we'll make it for you.")}</p>}
 
         </div>
 
