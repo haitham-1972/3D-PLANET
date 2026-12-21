@@ -33,6 +33,7 @@ async function askMotionPermission() {
 
 type Stage = "intro" | "capture" | "processing" | "result" | "model" | "few" | "ai";
 const MIN_PHOTOS = 20; // photogrammetry needs many overlapping views
+const MIN_SHOTS = 4;   // in-site camera: Meshy builds from up to 4 views, so 4 is enough to start
 type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport; ai?: boolean; photo?: Blob };
 const isMediaFile = (f: File) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|mp4|mov|webm)$/i.test(f.name);
 const BINS = 36; // 10° each
@@ -73,6 +74,7 @@ export default function ScanPage() {
         {err && <p className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 font-bold text-amber-200">{err}</p>}
         {stage === "intro" && <Intro onStart={() => { askMotionPermission(); setStage("capture"); }} onFiles={onFiles} />}
         {stage === "few" && <PhotosReady files={frames as File[]} ai={ai} onConvert={() => setStage("ai")} onDemo={() => setStage("processing")} onCamera={() => { askMotionPermission(); setStage("capture"); }} onBack={() => setStage("intro")} onFiles={onFiles} />}
+        {stage === "model" && model && <ScanStatus state="done" />}
         {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setFrames([]); setStage("intro"); }} />}
         {stage === "capture" && <Capture onCancel={() => setStage("intro")} onUpload={(f) => { setFrames(f); setStage(ai === "ready" ? "ai" : "processing"); }} />}
         {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel({ ...m, photo: frames.find((f) => !f.type.startsWith("video/")) }); setStage("model"); }} onFail={(e) => { setErr(e); setStage("intro"); }} />}
@@ -86,7 +88,8 @@ export default function ScanPage() {
 function Steps({ stage }: { stage: Stage }) {
   const { t } = useLang();
   const all: [Stage, string][] = [["intro", t("ابدأ", "Start")], ["capture", t("امسح 360°", "Scan 360°")], ["processing", t("معالجة تلقائية", "Auto processing")], ["result", t("معاينة وطباعة", "Preview & print")]];
-  const idx = all.findIndex(([s]) => s === stage);
+  const as: Stage = stage === "ai" ? "processing" : stage === "model" ? "result" : stage === "few" ? "intro" : stage;
+  const idx = all.findIndex(([s]) => s === as);
   return (
     <ol className="mt-6 flex flex-wrap gap-2">
       {all.map(([s, label], i) => (
@@ -123,18 +126,6 @@ function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: File[])
         </ul>
         <div className="mt-6 flex flex-wrap gap-3">
           <button onClick={onStart} className="btn btn-primary text-lg"><Icon name="camera" />{t("افتح الكاميرا وابدأ", "Open camera & start")}</button>
-          {!desktop && (
-            <>
-              <label className="btn btn-ghost cursor-pointer">
-                <Icon name="camera" />{t("صوّر فيديو حوالين الغرض", "Record a video around it")}
-                <input type="file" accept="video/*" capture="environment" className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
-              </label>
-              <label className="btn btn-ghost cursor-pointer">
-                <Icon name="camera" />{t("صوّر صورة", "Take a photo")}
-                <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
-              </label>
-            </>
-          )}
           <label className="btn btn-ghost cursor-pointer">
             <Icon name="image" />{t("ارفع صور / فيديو", "Upload photos / video")}
             <input type="file" accept="image/*,video/*" multiple className="sr-only" onChange={(e) => { if (e.target.files?.length) onFiles(Array.from(e.target.files)); e.target.value = ""; }} />
@@ -174,7 +165,7 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
     const v = video.current;
     if (!v || !v.videoWidth) return { dark: false, moved: 0 };
     canvas.current ??= document.createElement("canvas");
-    const c = canvas.current; c.width = 640; c.height = Math.round((640 * v.videoHeight) / v.videoWidth);
+    const W = Math.min(1280, v.videoWidth); const c = canvas.current; c.width = W; c.height = Math.round((W * v.videoHeight) / v.videoWidth);
     const ctx = c.getContext("2d")!; ctx.drawImage(v, 0, 0, c.width, c.height);
     const d = ctx.getImageData(c.width / 2 - 40, c.height / 2 - 40, 80, 80).data;
     let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
@@ -257,11 +248,15 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
 
   useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(null), 2200); return () => clearTimeout(id); }, [hint]);
 
-  const pct = Math.round((bins.filter(Boolean).length / BINS) * 100);
+  const covered = bins.filter(Boolean).length;
+  const pct = Math.round((covered / BINS) * 100);
   const ready = pct >= 100;
+  const canUpload = ready || covered >= MIN_SHOTS;
 
 
   return (
+    <>
+    <ScanStatus state={canUpload ? "ready" : "scanning"} shots={covered} />
     <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
       <div className="relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-line bg-black lg:max-w-none lg:aspect-[4/3]">
         <video ref={video} playsInline muted className="absolute inset-0 h-full w-full object-cover" onClick={askMotionPermission} />
@@ -294,7 +289,7 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
           </svg>
           <span className="text-xl font-black" dir="ltr">{pct}%</span>
         </div>
-        {ready && (
+        {canUpload && (
           <button onClick={() => onUpload(framesRef.current)} className="btn btn-primary absolute top-20 inset-x-6 text-lg shadow-2xl lg:hidden">
             <Icon name="upload" />{t("ارفع المسح", "Upload")}
           </button>
@@ -314,24 +309,27 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
           </div>
           <p className="mt-3 text-sm text-muted">{t(`تم التقاط ${frameCount} لقطة`, `${frameCount} frames captured`)}</p>
         </div>
-        {cam === "on" && mode === "motion" && (
+        {cam === "on" && (
           <button type="button" onClick={shoot} disabled={ready} className="btn btn-ghost w-full text-lg disabled:opacity-50">
             <Icon name="camera" />{t("التقط صورة", "Take a photo")}
           </button>
         )}
-        {cam === "on" && mode === "motion" && <p className="text-sm text-muted">{t("لف الغرض قدّام الكاميرا شوي شوي، أو اكبس \"التقط صورة\" بعد كل لفّة.", "Turn the object slowly in front of the camera, or press \"Take a photo\" after each turn.")}</p>}
+        {cam === "on" && <p className="text-sm text-muted">{mode === "sensor"
+          ? t("لف حوالين الغرض، أو اكبس \"التقط صورة\" من كل جهة (4 صور على الأقل).", "Walk around the object, or press \"Take a photo\" from each side (at least 4).")
+          : t("لف الغرض قدّام الكاميرا شوي شوي، أو اكبس \"التقط صورة\" بعد كل لفّة (4 صور على الأقل).", "Turn the object slowly in front of the camera, or press \"Take a photo\" after each turn (at least 4).")}</p>}
         {desktop && <PhoneQR />}
         <div className="grid grid-cols-3 gap-2 text-center text-sm font-bold">
           {[["على مهلك", "Go slow"], ["قرّب", "Move closer"], ["بعّد", "Move further"]].map(([a, e]) => (
             <span key={e} className={`rounded-2xl border px-2 py-3 ${hint?.en === e ? "border-cyan bg-cyan/15 text-cyan" : "border-line bg-white/5 text-muted"}`}>{t(a, e)}</span>
           ))}
         </div>
-        <button disabled={!ready} onClick={() => onUpload(framesRef.current)} className="btn btn-primary w-full text-lg">
+        <button disabled={!canUpload} onClick={() => onUpload(framesRef.current)} className="btn btn-primary w-full text-lg">
           <Icon name="upload" />{t("ارفع المسح", "Upload")}
         </button>
         <button onClick={onCancel} className="btn btn-ghost w-full">{t("إلغاء", "Cancel")}</button>
       </div>
     </div>
+    </>
   );
 }
 
@@ -350,6 +348,32 @@ function PhoneQR() {
       <div>
         <b className="block">{t("المسح 360° بيشتغل أحسن من التلفون", "The 360° scan works best on a phone")}</b>
         <p className="mt-1 text-sm text-muted">{t("وجّه كاميرا تلفونك (آيفون أو أندرويد) على الرمز، والصفحة بتفتح عندك مباشرة.", "Point your phone camera (iPhone or Android) at the code and this page opens on it.")}</p>
+      </div>
+    </div>
+  );
+}
+
+/** One clear line telling the customer where the scan is: still scanning, done, building the model, model ready. */
+function ScanStatus({ state, shots = 0 }: { state: "scanning" | "ready" | "building" | "done"; shots?: number }) {
+  const { t } = useLang();
+  const look = {
+    scanning: { box: "border-amber-400/50 bg-amber-400/10 text-amber-100", dot: "bg-amber-400 animate-pulse",
+      text: t(`المسح شغّال · التقطنا ${shots} من ${MIN_SHOTS} صور على الأقل`, `Scanning · ${shots} of at least ${MIN_SHOTS} photos`) },
+    ready: { box: "border-emerald-400/50 bg-emerald-400/10 text-emerald-100", dot: "bg-emerald-400",
+      text: t("المسح جاهز ✓ اكبس \"ارفع المسح\" ليبدأ بناء المجسم (أو كمّل صوّر لدقة أعلى)", "Scan ready ✓ Press \"Upload\" to build the model (or keep shooting for more detail)") },
+    building: { box: "border-violet/60 bg-violet/15 text-white", dot: "bg-violet animate-pulse",
+      text: t("اكتمل المسح ✓ الموقع عم يبني المجسم 3D هلأ… خلّي الصفحة مفتوحة", "Scan complete ✓ The site is building your 3D model now… keep this page open") },
+    done: { box: "border-emerald-400/50 bg-emerald-400/10 text-emerald-100", dot: "bg-emerald-400",
+      text: t("المجسم جاهز ✓", "Your model is ready ✓") },
+  }[state];
+  const fill = state === "scanning" ? Math.min(100, (shots / MIN_SHOTS) * 100) : 100;
+  return (
+    <div role="status" aria-live="polite" className={`mb-4 overflow-hidden rounded-2xl border ${look.box}`}>
+      <div className="flex items-center gap-3 px-4 py-3 font-bold">
+        <span className={`h-3 w-3 shrink-0 rounded-full ${look.dot}`} />{look.text}
+      </div>
+      <div className="h-1.5 bg-white/10">
+        <div className={`h-full grad transition-all ${state === "building" ? "animate-pulse" : ""}`} style={{ width: `${fill}%` }} />
       </div>
     </div>
   );
@@ -586,7 +610,9 @@ function AIProcessing({ frames, onDone, onFail }: { frames: Blob[]; onDone: (m: 
   ];
   const cur = phases.findIndex(([ps]) => ps.includes(st.phase));
   return (
-    <div className="mx-auto max-w-2xl rounded-3xl border border-line bg-card p-6 sm:p-8">
+    <div className="mx-auto max-w-2xl">
+    <ScanStatus state="building" />
+    <div className="rounded-3xl border border-line bg-card p-6 sm:p-8">
       <div className="flex items-center gap-3">
         <span className="grid h-12 w-12 place-items-center rounded-2xl grad"><Icon name="sparkle" className="h-6 w-6 text-white" /></span>
         <div>
@@ -605,6 +631,7 @@ function AIProcessing({ frames, onDone, onFail }: { frames: Blob[]; onDone: (m: 
           </li>
         ))}
       </ol>
+    </div>
     </div>
   );
 }
