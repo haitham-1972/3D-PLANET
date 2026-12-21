@@ -248,7 +248,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
     <ScanStatus state={canUpload ? "ready" : "scanning"} shots={covered} idle={!scanning} />
     <div className="grid gap-5 lg:grid-cols-[1.3fr_1fr]">
       {/* live scan frame */}
-      <div className="relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-orange-500/40 bg-black lg:max-w-none lg:aspect-[4/3]">
+      <div onClick={() => { if (!scanning && cam !== "starting") start(); }} role={scanning ? undefined : "button"} aria-label={scanning ? undefined : t("ابدأ المسح", "Start scan")} className={`relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-orange-500/40 bg-black lg:max-w-none lg:aspect-[4/3] ${scanning ? "" : "cursor-pointer"}`}>
         <video ref={video} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
         {cam !== "on" && (
           <div className="absolute inset-0 grid place-items-center bg-gradient-to-b from-[#161a4a] to-[#0b0d27] p-6 text-center">
