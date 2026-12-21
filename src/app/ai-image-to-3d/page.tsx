@@ -213,27 +213,6 @@ export default function AiImageTo3D() {
             <input ref={fileInput} type="file" accept="image/*" multiple={slots > 1} className="sr-only" onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           </label>
           {upErr && <p className="mt-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm font-bold text-amber-200">{upErr}</p>}
-          <div className="mt-6">
-          {/* shape: picture cards */}
-          <div>
-            <h2 className="mb-2 font-black">{t("1. اختار الشكل", "1. Choose shape")}</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {SHAPES.map((sh) => (
-                <button key={sh.id} onClick={() => setShape(sh.id)}
-                  className={`group overflow-hidden rounded-2xl border text-start transition ${shape === sh.id ? "border-violet ring-2 ring-violet" : "border-line hover:border-violet/60"}`}>
-                  <span className="relative block aspect-square overflow-hidden bg-[#07081a]">
-                    <img src={`/litho/${sh.id}.webp`} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" /> {/* eslint-disable-line @next/next/no-img-element */}
-                    {shape === sh.id && <span className="absolute top-1.5 start-1.5 grid h-6 w-6 place-items-center rounded-full grad"><Icon name="check" className="h-3.5 w-3.5 text-white" /></span>}
-                  </span>
-                  <span className="block px-2 py-1.5">
-                    <b className="block text-sm">{t(sh.ar, sh.en)}</b>
-                    <span className="text-xs text-muted">{t("من", "from")} {aed(lithoPrice(settings, "s"))}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-          </div>
         </div>
 
         {/* controls */}
@@ -306,6 +285,29 @@ export default function AiImageTo3D() {
           </button>
 
         </div>
+
+          {/* shape: big picture cards, two a row, each as wide as the model or the controls */}
+          <div className="lg:col-span-2">
+            <h2 className="mb-3 font-black">{t("1. اختار الشكل", "1. Choose shape")}</h2>
+            <div className="grid gap-6 sm:grid-cols-2">
+              {SHAPES.map((sh) => (
+                <button key={sh.id} onClick={() => setShape(sh.id)}
+                  className={`group relative overflow-hidden rounded-3xl border bg-card text-start transition ${shape === sh.id ? "border-violet ring-2 ring-violet" : "border-line hover:border-violet/60"}`}>
+                  <span className="absolute inset-x-0 top-0 h-1 bg-gradient-to-l from-violet via-cyan to-violet" />
+                  <span className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
+                    <b className="flex items-center gap-2 text-lg">
+                      {shape === sh.id && <span className="grid h-6 w-6 place-items-center rounded-full grad"><Icon name="check" className="h-3.5 w-3.5 text-white" /></span>}
+                      {t(sh.ar, sh.en)}
+                    </b>
+                    <span className="text-sm text-muted">{t("من", "from")} {aed(lithoPrice(settings, "s"))}</span>
+                  </span>
+                  <span className="block aspect-[10/9] overflow-hidden bg-[#07081a]">
+                    <img src={`/litho/${sh.id}.webp`} alt="" loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-105" /> {/* eslint-disable-line @next/next/no-img-element */}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
       </div>
 
       {/* mobile pay bar */}
