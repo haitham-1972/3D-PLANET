@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type * as THREE from "three";
 import { useLang } from "@/lib/i18n";
-import { PIPELINE_STEPS, runPipeline, fixHoles, stlBlob, download, type PipelineResult } from "@/lib/scan";
+import { PIPELINE_STEPS, runPipeline, fixHoles, download, type PipelineResult } from "@/lib/scan";
 import { useCatalog } from "@/lib/catalog";
 import { useCart } from "@/lib/cart";
 import { isScanPipelineOn } from "@/lib/config";
@@ -143,15 +143,37 @@ function Intro({ onStart, onFiles }: { onStart: () => void; onFiles: (f: File[])
   );
 }
 
+type Live = { light: "good" | "dark" | "bright"; dist: "near" | "far" | "ok"; sharp: number };
+
+/** Read the camera frame: light, sharpness, how much of the view the object fills, and how much the view changed. */
+function analyse(src: HTMLCanvasElement, tc: HTMLCanvasElement, last: Float32Array | null) {
+  const W = 64, H = 48; tc.width = W; tc.height = H;
+  const x = tc.getContext("2d", { willReadFrequently: true })!; x.drawImage(src, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data; const g = new Float32Array(W * H);
+  let mean = 0; for (let i = 0; i < g.length; i++) { g[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11); mean += g[i]; }
+  mean /= g.length;
+  // sharpness: spread of the Laplacian (a blurred / shaky frame has little)
+  let lm = 0, lv = 0, n = 0;
+  for (let y = 1; y < H - 1; y++) for (let xx = 1; xx < W - 1; xx++) { const k = y * W + xx; const l = 4 * g[k] - g[k - 1] - g[k + 1] - g[k - W] - g[k + W]; lm += l; lv += l * l; n++; }
+  lm /= n; const sharp = Math.min(1, (lv / n - lm * lm) / 250);
+  // object size: pixels that differ from the frame's border colour
+  let b = 0, bn = 0; for (let xx = 0; xx < W; xx++) { b += g[xx] + g[(H - 1) * W + xx]; bn += 2; } for (let y = 0; y < H; y++) { b += g[y * W] + g[y * W + W - 1]; bn += 2; } b /= bn;
+  let fill = 0; for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - b) > 28) fill++; fill /= g.length;
+  let moved = 0; if (last && last.length === g.length) { let s = 0; for (let i = 0; i < g.length; i++) s += Math.abs(g[i] - last[i]); moved = s / g.length; }
+  const live: Live = { light: mean < 60 ? "dark" : mean > 215 ? "bright" : "good", dist: fill < 0.12 ? "far" : fill > 0.7 ? "near" : "ok", sharp };
+  return { live, g, moved };
+}
+
 function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: Blob[]) => void }) {
   const { t } = useLang();
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const [cam, setCam] = useState<"starting" | "on" | "denied">("starting");
+  const [scanning, setScanning] = useState(false);
   const [bins, setBins] = useState<boolean[]>(() => Array(BINS).fill(false));
   const [hint, setHint] = useState<{ ar: string; en: string } | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
   const framesRef = useRef<Blob[]>([]);
-  const [frameCount, setFrameCount] = useState(0);
   const lastAlpha = useRef<{ a: number; t: number } | null>(null);
   const usingSensor = useRef(false);
   const thumbC = useRef<HTMLCanvasElement | null>(null);
@@ -159,41 +181,38 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
   // how coverage is measured: the phone's motion sensor, or (no sensor / computer) how much the camera view changes
   const [mode, setMode] = useState<"detect" | "sensor" | "motion">("detect");
   const desktop = useDesktop();
-  const binsRef = useRef(bins); binsRef.current = bins;
+  const binsRef = useRef(bins);
+  const scanRef = useRef(false);
+  useEffect(() => { binsRef.current = bins; }, [bins]);
+  useEffect(() => { scanRef.current = scanning; }, [scanning]);
 
-  const grab = useCallback(() => {
+  /** Look at the camera now; keep the frame as a scan photo when keep is true. */
+  const look = useCallback((keep: boolean) => {
     const v = video.current;
-    if (!v || !v.videoWidth) return { dark: false, moved: 0 };
+    if (!v || !v.videoWidth) return { moved: 0, dark: false };
     canvas.current ??= document.createElement("canvas");
     const W = Math.min(1280, v.videoWidth); const c = canvas.current; c.width = W; c.height = Math.round((W * v.videoHeight) / v.videoWidth);
-    const ctx = c.getContext("2d")!; ctx.drawImage(v, 0, 0, c.width, c.height);
-    const d = ctx.getImageData(c.width / 2 - 40, c.height / 2 - 40, 80, 80).data;
-    let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
-    c.toBlob((b) => { if (b) { framesRef.current.push(b); setFrameCount(framesRef.current.length); } }, "image/jpeg", 0.85);
-    // tiny gray copy to tell whether the view changed since the last frame
+    c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
     thumbC.current ??= document.createElement("canvas");
-    const tc = thumbC.current; tc.width = 32; tc.height = 24;
-    const tx = tc.getContext("2d", { willReadFrequently: true })!; tx.drawImage(c, 0, 0, 32, 24);
-    const td = tx.getImageData(0, 0, 32, 24).data; const g = new Float32Array(32 * 24);
-    for (let i = 0; i < g.length; i++) g[i] = (td[i * 4] + td[i * 4 + 1] + td[i * 4 + 2]) / 3;
-    let moved = 0;
-    if (lastThumb.current) { let diff = 0; for (let i = 0; i < g.length; i++) diff += Math.abs(g[i] - lastThumb.current[i]); moved = diff / g.length; }
-    lastThumb.current = g;
-    return { dark: sum / (d.length / 4) / 3 < 45, moved };
+    const a = analyse(c, thumbC.current, lastThumb.current);
+    lastThumb.current = a.g; setLive(a.live);
+    if (keep) c.toBlob((b) => { if (b) framesRef.current.push(b); }, "image/jpeg", 0.88);
+    return { moved: a.moved, dark: a.live.light === "dark" };
   }, []);
 
-  const mark = useCallback((bin: number, grabbed?: { dark: boolean }) => {
+  const mark = useCallback((bin: number, shot?: { dark: boolean }) => {
     if (binsRef.current[bin]) return;
-    setBins((b) => { const n = [...b]; n[bin] = true; return n; });
-    const { dark } = grabbed ?? grab();
+    binsRef.current = binsRef.current.map((b, i) => b || i === bin);
+    setBins(binsRef.current);
+    const { dark } = shot ?? look(true);
     if (dark) setHint({ ar: "المكان معتم، زيد الإضاءة", en: "Too dark, add more light" });
-  }, [grab]);
-  const markNext = useCallback((grabbed?: { dark: boolean }) => {
+  }, [look]);
+  const markNext = useCallback((shot?: { dark: boolean }) => {
     const next = binsRef.current.findIndex((b) => !b);
-    if (next !== -1) mark(next, grabbed);
+    if (next !== -1) mark(next, shot);
   }, [mark]);
 
-  // camera
+  // camera (prefers the back camera, takes any)
   useEffect(() => {
     let stream: MediaStream | null = null;
     (async () => {
@@ -206,17 +225,16 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
     return () => stream?.getTracks().forEach((tr) => tr.stop());
   }, []);
 
-  // motion sensor -> 360° coverage + "go slow"
+  // motion sensor -> 360° coverage + "go slow" (only while scanning)
   useEffect(() => {
     const onOri = (e: DeviceOrientationEvent) => {
-      if (e.alpha == null) return;
+      if (e.alpha == null || !scanRef.current) return;
       if (!usingSensor.current) { usingSensor.current = true; setMode("sensor"); }
       const now = performance.now();
       const prev = lastAlpha.current;
       if (prev) {
         let da = Math.abs(e.alpha - prev.a); if (da > 180) da = 360 - da;
-        const speed = (da / (now - prev.t)) * 1000;
-        if (speed > 45) setHint({ ar: "على مهلك، امشِ أبطأ", en: "Go slow" });
+        if ((da / (now - prev.t)) * 1000 > 45) setHint({ ar: "على مهلك، امشِ أبطأ", en: "Go slow" });
       }
       lastAlpha.current = { a: e.alpha, t: now };
       mark(Math.floor(((e.alpha % 360) / 360) * BINS));
@@ -225,107 +243,110 @@ function Capture({ onCancel, onUpload }: { onCancel: () => void; onUpload: (f: B
     return () => window.removeEventListener("deviceorientation", onOri);
   }, [mark]);
 
-  // no motion sensor after a moment (computer, or the phone did not allow it): measure coverage by how much the view changes
+  // no sensor a moment after starting: coverage follows how much the view changes
   useEffect(() => {
-    if (cam !== "on") return;
+    if (!scanning) return;
     const id = setTimeout(() => { if (!usingSensor.current) setMode("motion"); }, 2500);
     return () => clearTimeout(id);
-  }, [cam]);
+  }, [scanning]);
 
-  // take frames while scanning; without the sensor, each clearly new view fills the next part of the circle
+  // live readings all the time; while scanning, keep frames and (without the sensor) fill on each clearly new view
   useEffect(() => {
     if (cam !== "on") return;
     const id = setInterval(() => {
-      if (framesRef.current.length >= 120 || binsRef.current.every(Boolean)) return;
-      const r = grab();
-      if (mode === "motion" && r.moved > 7) markNext(r);
-      else if (mode === "motion" && r.moved > 0 && r.moved < 2) setHint({ ar: "لف الغرض أو حرّك الكاميرا حواليه", en: "Turn the object or move the camera around it" });
+      const keep = scanRef.current && framesRef.current.length < 120 && !binsRef.current.every(Boolean);
+      const r = look(keep);
+      if (keep && mode === "motion" && r.moved > 7) markNext(r);
     }, 700);
     return () => clearInterval(id);
-  }, [cam, grab, mode, markNext]);
-
-  const shoot = () => markNext(grab());
+  }, [cam, look, mode, markNext]);
 
   useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(null), 2200); return () => clearTimeout(id); }, [hint]);
+
+  const start = async () => { await askMotionPermission(); setScanning(true); markNext(look(true)); };
+  const shoot = () => markNext(look(true));
 
   const covered = bins.filter(Boolean).length;
   const pct = Math.round((covered / BINS) * 100);
   const ready = pct >= 100;
   const canUpload = ready || covered >= MIN_SHOTS;
+  const lightScore = live ? (live.light === "good" ? 1 : 0.4) : 0;
+  const quality = live ? Math.round(100 * (0.45 * live.sharp + 0.25 * lightScore + 0.3 * Math.min(1, covered / (MIN_SHOTS * 2)))) : 0;
 
+  const chip = (ok: boolean, label: string, value: string) => (
+    <div className="flex items-start gap-1.5">
+      <span className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full text-[10px] font-black text-black ${ok ? "bg-emerald-400" : "bg-amber-400"}`}>{ok ? "✓" : "!"}</span>
+      <span className="leading-tight"><span className="block text-[11px] text-muted">{label}</span><b className={`text-xs ${ok ? "text-emerald-300" : "text-amber-200"}`}>{value}</b></span>
+    </div>
+  );
 
   return (
     <>
-    <ScanStatus state={canUpload ? "ready" : "scanning"} shots={covered} />
-    <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
-      <div className="relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-line bg-black lg:max-w-none lg:aspect-[4/3]">
-        <video ref={video} playsInline muted className="absolute inset-0 h-full w-full object-cover" onClick={askMotionPermission} />
+    <ScanStatus state={canUpload ? "ready" : "scanning"} shots={covered} idle={!scanning} />
+    <div className="grid gap-5 lg:grid-cols-[1.3fr_1fr]">
+      {/* live scan frame */}
+      <div className="relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-orange-500/40 bg-black lg:max-w-none lg:aspect-[4/3]">
+        <video ref={video} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
         {cam !== "on" && (
           <div className="absolute inset-0 grid place-items-center bg-gradient-to-b from-[#161a4a] to-[#0b0d27] p-6 text-center">
             <div>
               <Icon name="camera" className="mx-auto h-10 w-10 text-muted" />
               <p className="mt-2 font-bold">{cam === "starting" ? t("جاري فتح الكاميرا…", "Opening camera…") : t("الكاميرا غير متاحة هنا", "No camera available here")}</p>
-              {cam === "denied" && <p className="mt-1 text-sm text-muted">{t("افتح الصفحة من تلفونك واسمح بالكاميرا، أو ارفع صور أو فيديو للغرض", "Open this page on your phone and allow the camera, or upload photos or a video of the object")}</p>}
+              {cam === "denied" && <p className="mt-1 text-sm text-muted">{t("اسمح للموقع باستعمال الكاميرا، أو ارفع صور أو فيديو للغرض", "Allow the camera for this site, or upload photos or a video of the object")}</p>}
             </div>
           </div>
         )}
-        {/* framing guide */}
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full text-white/80" fill="none" stroke="currentColor" strokeWidth=".8">
-          <path d="M20 30V22h8M72 22h8v8M80 70v8h-8M28 78h-8v-8" />
+        {/* orange corners */}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full text-orange-500" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
+          <path d="M4 14V4h10M86 4h10v10M96 86v10H86M14 96H4V86" />
         </svg>
-        <span className="pointer-events-none absolute inset-x-[20%] top-1/2 h-0.5 bg-cyan shadow-[0_0_14px_3px_#22d3ee] scanline" />
-        {/* guidance */}
-        <div className="absolute inset-x-0 top-4 flex justify-center px-4">
-          <span className={`rounded-full px-5 py-2 text-lg font-black shadow-lg transition ${hint ? "bg-white text-space" : "bg-black/50 text-white"}`}>
-            {hint ? t(hint.ar, hint.en) : ready ? t("اكتمل المسح ✓", "Scan complete ✓") : t("لف حول الغرض ببطء", "Walk slowly around the object")}
-          </span>
-        </div>
-        {/* progress ring */}
-        <div className="absolute bottom-4 start-4 grid h-24 w-24 place-items-center rounded-full bg-black/55 backdrop-blur">
-          <svg viewBox="0 0 36 36" className="absolute inset-0 -rotate-90">
-            <circle cx="18" cy="18" r="15.5" fill="none" stroke="#ffffff22" strokeWidth="3" />
-            <circle cx="18" cy="18" r="15.5" fill="none" stroke="url(#pg)" strokeWidth="3" strokeLinecap="round" strokeDasharray={`${pct * 0.974} 100`} />
-            <defs><linearGradient id="pg"><stop offset="0" stopColor="#22d3ee" /><stop offset="1" stopColor="#a855f7" /></linearGradient></defs>
-          </svg>
-          <span className="text-xl font-black" dir="ltr">{pct}%</span>
-        </div>
-        {canUpload && (
-          <button onClick={() => onUpload(framesRef.current)} className="btn btn-primary absolute top-20 inset-x-6 text-lg shadow-2xl lg:hidden">
-            <Icon name="upload" />{t("ارفع المسح", "Upload")}
-          </button>
+        {/* target rings */}
+        <svg viewBox="0 0 100 100" className="pointer-events-none absolute left-1/2 top-1/2 h-[62%] -translate-x-1/2 -translate-y-1/2 text-orange-400/80" fill="none" stroke="currentColor">
+          <circle cx="50" cy="50" r="46" strokeWidth=".5" strokeDasharray="1.5 2.5" />
+          <circle cx="50" cy="50" r="32" strokeWidth=".6" className={scanning ? "animate-pulse" : ""} />
+          <circle cx="50" cy="50" r="18" strokeWidth=".5" strokeDasharray="1 2" />
+          <path d="M50 0v12M50 88v12M0 50h12M88 50h12" strokeWidth=".6" />
+          <path d="M30 30h-6v-6M70 30h6v-6M30 70h-6v6M70 70h6v6" strokeWidth=".7" />
+        </svg>
+        <span className="absolute top-4 start-4 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-black tracking-wide text-white">
+          <span className={`h-2 w-2 rounded-full ${scanning ? "animate-pulse bg-red-500" : "bg-white/40"}`} />LIVE SCAN
+        </span>
+        {hint && (
+          <div className="absolute inset-x-0 bottom-5 flex justify-center px-4">
+            <span className="rounded-full bg-white px-5 py-2 text-base font-black text-space shadow-lg">{t(hint.ar, hint.en)}</span>
+          </div>
         )}
-        {/* live mesh */}
-        <div className="absolute bottom-4 end-4 h-36 w-28 overflow-hidden rounded-2xl border border-white/20 bg-black/55 backdrop-blur sm:h-44 sm:w-36">
-          <ScanLivePreview bins={bins} className="absolute inset-0" />
-          <span className="absolute inset-x-0 bottom-1 text-center text-[11px] font-bold">{t("معاينة 3D مباشرة", "Live 3D mesh")}</span>
-        </div>
       </div>
 
-      <div className="space-y-4">
-        <div className="rounded-3xl border border-line bg-card p-5">
-          <div className="mb-2 flex justify-between font-bold"><span>{t("تغطية 360°", "360° coverage")}</span><span dir="ltr">{pct}%</span></div>
-          <div className="grid grid-cols-12 gap-1">
-            {bins.map((b, i) => <span key={i} className={`h-3 rounded ${b ? "grad" : "bg-white/10"}`} />)}
+      {/* readings, tips, progress, buttons */}
+      <div className="mx-auto w-full max-w-[520px] space-y-3 lg:max-w-none">
+        <div className="rounded-2xl border border-line bg-card p-4">
+          <div className="grid grid-cols-3 gap-2">
+            {chip(live?.light === "good", t("الإضاءة", "Lighting"), !live ? "…" : live.light === "good" ? t("جيدة", "Good") : live.light === "dark" ? t("معتمة", "Too dark") : t("قوية زيادة", "Too bright"))}
+            {chip(live?.dist === "ok", t("المسافة", "Distance"), !live ? "…" : live.dist === "ok" ? t("40-60 سم · ممتازة", "40-60 cm · Perfect") : live.dist === "far" ? t("قرّب شوي", "Move closer") : t("بعّد شوي", "Move back"))}
+            {chip(quality >= 60, t("تقدير الجودة", "Quality estimate"), live ? `${quality >= 75 ? t("عالية", "High") : quality >= 50 ? t("متوسطة", "Medium") : t("منخفضة", "Low")} ${quality}%` : "…")}
           </div>
-          <p className="mt-3 text-sm text-muted">{t(`تم التقاط ${frameCount} لقطة`, `${frameCount} frames captured`)}</p>
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-gradient-to-l from-orange-500 to-amber-400 transition-all" style={{ width: `${quality}%` }} /></div>
         </div>
-        {cam === "on" && (
-          <button type="button" onClick={shoot} disabled={ready} className="btn btn-ghost w-full text-lg disabled:opacity-50">
-            <Icon name="camera" />{t("التقط صورة", "Take a photo")}
-          </button>
-        )}
-        {cam === "on" && <p className="text-sm text-muted">{mode === "sensor"
-          ? t("لف حوالين الغرض، أو اكبس \"التقط صورة\" من كل جهة (4 صور على الأقل).", "Walk around the object, or press \"Take a photo\" from each side (at least 4).")
-          : t("لف الغرض قدّام الكاميرا شوي شوي، أو اكبس \"التقط صورة\" بعد كل لفّة (4 صور على الأقل).", "Turn the object slowly in front of the camera, or press \"Take a photo\" after each turn (at least 4).")}</p>}
-        {desktop && <PhoneQR />}
-        <div className="grid grid-cols-3 gap-2 text-center text-sm font-bold">
-          {[["على مهلك", "Go slow"], ["قرّب", "Move closer"], ["بعّد", "Move further"]].map(([a, e]) => (
-            <span key={e} className={`rounded-2xl border px-2 py-3 ${hint?.en === e ? "border-cyan bg-cyan/15 text-cyan" : "border-line bg-white/5 text-muted"}`}>{t(a, e)}</span>
-          ))}
+        <div className="rounded-2xl border border-line bg-card p-4">
+          <b className="text-orange-400">{t("نصائح:", "Tips:")}</b>
+          <ul className="mt-1 space-y-0.5 text-sm text-muted">
+            <li>• {t("استعمل إضاءة قوية", "Use bright light")}</li>
+            <li>• {t("خلّيك على بعد 40 إلى 60 سم", "Keep 40-60 cm away")}</li>
+            <li>• {t("تحرّك ببطء حوالين الغرض", "Move slowly around the object")}</li>
+          </ul>
+          <div className="mt-3 flex justify-between text-sm font-bold"><span>{t("تقدّم المسح", "Scan progress")}</span><span dir="ltr">{pct}%</span></div>
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-gradient-to-l from-orange-500 to-amber-400 transition-all" style={{ width: `${pct}%` }} /></div>
+          <p className="mt-1 text-xs text-muted">{t(`${covered} صور ملتقطة · بتلزم ${MIN_SHOTS} على الأقل، وكل ما زادت بتطلع أدق`, `${covered} photos · at least ${MIN_SHOTS} needed, more gives more detail`)}</p>
         </div>
-        <button disabled={!canUpload} onClick={() => onUpload(framesRef.current)} className="btn btn-primary w-full text-lg">
-          <Icon name="upload" />{t("ارفع المسح", "Upload")}
+        {!scanning
+          ? <button type="button" onClick={start} disabled={cam !== "on"} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{t("ابدأ المسح", "Start scan")}</button>
+          : <button type="button" onClick={shoot} disabled={ready} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{t("التقط صورة", "Take a photo")}</button>}
+        <button type="button" disabled={!canUpload} onClick={() => onUpload(framesRef.current)} className="btn btn-primary w-full text-lg disabled:opacity-40">
+          {t("OK · ابنِ المجسم", "OK · Build the model")}
         </button>
+        <p className="flex items-center justify-center gap-1.5 rounded-xl bg-white/5 py-2 text-xs text-muted"><Icon name="lock" className="h-3.5 w-3.5" />{t("مقفل · بتشوف المجسم بدون تنزيل الملف", "Locked · You see the model, no file download")}</p>
+        {desktop && <PhoneQR />}
         <button onClick={onCancel} className="btn btn-ghost w-full">{t("إلغاء", "Cancel")}</button>
       </div>
     </div>
@@ -354,18 +375,19 @@ function PhoneQR() {
 }
 
 /** One clear line telling the customer where the scan is: still scanning, done, building the model, model ready. */
-function ScanStatus({ state, shots = 0 }: { state: "scanning" | "ready" | "building" | "done"; shots?: number }) {
+function ScanStatus({ state, shots = 0, idle = false }: { state: "scanning" | "ready" | "building" | "done"; shots?: number; idle?: boolean }) {
   const { t } = useLang();
   const look = {
     scanning: { box: "border-amber-400/50 bg-amber-400/10 text-amber-100", dot: "bg-amber-400 animate-pulse",
       text: t(`المسح شغّال · التقطنا ${shots} من ${MIN_SHOTS} صور على الأقل`, `Scanning · ${shots} of at least ${MIN_SHOTS} photos`) },
     ready: { box: "border-emerald-400/50 bg-emerald-400/10 text-emerald-100", dot: "bg-emerald-400",
-      text: t("المسح جاهز ✓ اكبس \"ارفع المسح\" ليبدأ بناء المجسم (أو كمّل صوّر لدقة أعلى)", "Scan ready ✓ Press \"Upload\" to build the model (or keep shooting for more detail)") },
+      text: t("المسح جاهز ✓ اكبس \"OK · ابنِ المجسم\" ليبدأ بناء المجسم (أو كمّل صوّر لدقة أعلى)", "Scan ready ✓ Press \"OK · Build model\" to build the model (or keep shooting for more detail)") },
     building: { box: "border-violet/60 bg-violet/15 text-white", dot: "bg-violet animate-pulse",
       text: t("اكتمل المسح ✓ الموقع عم يبني المجسم 3D هلأ… خلّي الصفحة مفتوحة", "Scan complete ✓ The site is building your 3D model now… keep this page open") },
     done: { box: "border-emerald-400/50 bg-emerald-400/10 text-emerald-100", dot: "bg-emerald-400",
       text: t("المجسم جاهز ✓", "Your model is ready ✓") },
   }[state];
+  if (idle && state === "scanning") { look.text = t("جاهز للمسح · حط الغرض بنص الدواير واكبس \"ابدأ المسح\"", "Ready · put the object in the rings and press \"Start scan\""); look.dot = "bg-amber-400"; }
   const fill = state === "scanning" ? Math.min(100, (shots / MIN_SHOTS) * 100) : 100;
   return (
     <div role="status" aria-live="polite" className={`mb-4 overflow-hidden rounded-2xl border ${look.box}`}>
@@ -474,12 +496,7 @@ function Result({ result, onRescan }: { result: PipelineResult; onRescan: () => 
           <div className="rounded-3xl border border-line bg-card p-5">
             <h3 className="font-black">{t("الملفات الناتجة", "Output files")}</h3>
             <div className="mt-3 space-y-2">
-              <button className="btn btn-ghost w-full justify-between" onClick={() => download(stlBlob(geo), "3dplanet-scan-high.stl")}>
-                <span className="flex items-center gap-2"><Icon name="download" />{t("STL عالي الدقة للطباعة", "High STL for printing")}</span><span className="text-sm text-muted" dir="ltr">200K tris</span>
-              </button>
-              <button className="btn btn-ghost w-full justify-between" onClick={() => download(stlBlob(result.light), "3dplanet-scan-preview.stl")}>
-                <span className="flex items-center gap-2"><Icon name="download" />{t("ملف خفيف لمعاينة التلفون", "Light file for phone preview")}</span><span className="text-sm text-muted" dir="ltr">~6K tris</span>
-              </button>
+              <p className="flex items-center gap-2 rounded-xl bg-white/5 p-3 text-sm text-muted"><Icon name="lock" className="h-4 w-4" />{t("مقفل · بتشوف المجسم بدون تنزيل الملف. منطبعه إلك بالمحل.", "Locked · you see the model, no file download. We print it for you.")}</p>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-2 text-center text-sm" dir="ltr">
               <div className="rounded-xl bg-white/5 p-2">{result.before.mb} MB → <b>{result.after.mb} MB</b></div>
@@ -577,7 +594,7 @@ function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => vo
           <span>{t("المجسم معمول بالذكاء الاصطناعي من صورتك. تأكد من الشكل قبل الطباعة. حطّينا الحجم 10 سم، وفيك تغيّره من خانة الحجم %.", "This model was made by AI from your photo. Check the shape before printing. We set it to 10 cm; change it with Scale %.")}</span>
         </div>
       )}
-      <MeshReportCard report={model.report} onDownload={() => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
+      <MeshReportCard report={model.report} onDownload={model.ai ? undefined : () => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
       <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} side={<LithoSide photo={model.photo} />} />
       {added && <p className="mt-3 font-bold text-emerald-300">{t("انضاف للسلة ✓", "Added to cart ✓")} <Link href="/cart" className="underline">{t("روح للسلة", "Go to cart")}</Link></p>}
     </div>
