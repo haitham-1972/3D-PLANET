@@ -170,17 +170,25 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
 
   // camera opens on "Start scan" (prefers the back camera, takes any); stops when leaving the page
   const stream = useRef<MediaStream | null>(null);
+  const [camErr, setCamErr] = useState("");
   const openCam = async () => {
-    setCam("starting");
+    setCam("starting"); setCamErr("");
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } }, audio: false });
+      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no api"), { name: "NoApi" });
+      const ask = (c: MediaTrackConstraints | true) => navigator.mediaDevices.getUserMedia({ video: c, audio: false });
+      // back camera first; any camera if that fails (some laptops reject the hints)
+      stream.current = await ask({ facingMode: { ideal: "environment" }, width: { ideal: 1920 } }).catch((e) => (e?.name === "NotAllowedError" ? Promise.reject(e) : ask(true)));
       const v = video.current;
       if (v) {
-        v.srcObject = stream.current; await v.play().catch(() => {});
-        if (!v.videoWidth) await new Promise((r) => { v.addEventListener("loadeddata", r, { once: true }); setTimeout(r, 1500); });
-      }
-      setCam("on"); return true;
-    } catch { setCam("denied"); return false; }
+        v.muted = true; v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("autoplay", "");
+        v.srcObject = stream.current;
+        setCam("on"); // show the video right away: some phones only start painting it once it is visible
+        v.play().catch(() => {});
+        if (!v.videoWidth) await new Promise((r) => { v.addEventListener("loadedmetadata", r, { once: true }); setTimeout(r, 2500); });
+        v.play().catch(() => {});
+      } else setCam("on");
+      return true;
+    } catch (e) { setCamErr((e as Error)?.name || ""); setCam("denied"); return false; }
   };
   useEffect(() => () => stream.current?.getTracks().forEach((tr) => tr.stop()), []);
 
@@ -222,12 +230,17 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
 
   useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(null), 2200); return () => clearTimeout(id); }, [hint]);
 
+  // the camera is asked alone (asking the iPhone motion sensor in the same tap can block the camera prompt);
+  // the motion sensor is asked on the first "Take a photo" tap
+  const motionAsked = useRef(false);
   const start = async () => {
-    const motion = askMotionPermission(); // must be asked inside the tap on iPhone
     if (cam !== "on" && !(await openCam())) return;
-    await motion; setScanning(true); markNext(look(true));
+    setScanning(true); markNext(look(true));
   };
-  const shoot = () => markNext(look(true));
+  const shoot = () => {
+    if (!motionAsked.current) { motionAsked.current = true; askMotionPermission(); }
+    markNext(look(true));
+  };
 
   const covered = bins.filter(Boolean).length;
   const pct = Math.round((covered / BINS) * 100);
@@ -249,13 +262,19 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
     <div className="grid gap-5 lg:grid-cols-[1.3fr_1fr]">
       {/* live scan frame */}
       <div onClick={() => { if (!scanning && cam !== "starting") start(); }} role={scanning ? undefined : "button"} aria-label={scanning ? undefined : t("ابدأ المسح", "Start scan")} className={`relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-orange-500/40 bg-black lg:max-w-none lg:aspect-[4/3] ${scanning ? "" : "cursor-pointer"}`}>
-        <video ref={video} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
+        <video ref={video} playsInline muted autoPlay className="absolute inset-0 h-full w-full object-cover" />
         {cam !== "on" && (
           <div className="absolute inset-0 grid place-items-center bg-gradient-to-b from-[#161a4a] to-[#0b0d27] p-6 text-center">
             <div>
               <Icon name="camera" className="mx-auto h-10 w-10 text-muted" />
               <p className="mt-2 font-bold">{cam === "off" ? t("حط الغرض قدامك واكبس \"ابدأ المسح\"", "Put the object in front of you and press \"Start scan\"") : cam === "starting" ? t("جاري فتح الكاميرا…", "Opening camera…") : t("الكاميرا غير متاحة هنا", "No camera available here")}</p>
-              {cam === "denied" && <p className="mt-1 text-sm text-muted">{t("اسمح للموقع باستعمال الكاميرا، أو ارفع صور أو فيديو للغرض", "Allow the camera for this site, or upload photos or a video of the object")}</p>}
+              {cam === "denied" && <p className="mt-1 text-sm text-muted">{camErr === "NotAllowedError"
+                ? t("الكاميرا مرفوضة لهالموقع. اكبس على القفل جنب العنوان فوق، اسمح بالكاميرا، وبعدين اكبس هون مرة تانية.", "Camera is blocked for this site. Tap the lock next to the address, allow the camera, then tap here again.")
+                : camErr === "NotReadableError" || camErr === "AbortError"
+                  ? t("الكاميرا مستعملة ببرنامج تاني. سكّره واكبس هون مرة تانية.", "The camera is busy in another app. Close it and tap here again.")
+                  : camErr === "NotFoundError" || camErr === "OverconstrainedError"
+                    ? t("ما لقينا كاميرا على هالجهاز. ارفع صور أو فيديو للغرض.", "No camera found on this device. Upload photos or a video instead.")
+                    : t("ما قدرنا نفتح الكاميرا. اكبس هون مرة تانية، أو ارفع صور أو فيديو للغرض.", "Couldn't open the camera. Tap here again, or upload photos or a video.")}</p>}
             </div>
           </div>
         )}
