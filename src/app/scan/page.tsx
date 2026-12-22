@@ -99,7 +99,7 @@ function Steps({ stage }: { stage: Stage }) {
   );
 }
 
-type Live = { light: "good" | "dark" | "bright"; dist: "near" | "far" | "ok"; sharp: number };
+type Live = { light: "good" | "dark" | "bright"; dist: "near" | "far" | "ok"; sharp: number; black: boolean };
 
 /** Read the camera frame: light, sharpness, how much of the view the object fills, and how much the view changed. */
 function analyse(src: HTMLCanvasElement, tc: HTMLCanvasElement, last: Float32Array | null) {
@@ -116,7 +116,7 @@ function analyse(src: HTMLCanvasElement, tc: HTMLCanvasElement, last: Float32Arr
   let b = 0, bn = 0; for (let xx = 0; xx < W; xx++) { b += g[xx] + g[(H - 1) * W + xx]; bn += 2; } for (let y = 0; y < H; y++) { b += g[y * W] + g[y * W + W - 1]; bn += 2; } b /= bn;
   let fill = 0; for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - b) > 28) fill++; fill /= g.length;
   let moved = 0; if (last && last.length === g.length) { let s = 0; for (let i = 0; i < g.length; i++) s += Math.abs(g[i] - last[i]); moved = s / g.length; }
-  const live: Live = { light: mean < 60 ? "dark" : mean > 215 ? "bright" : "good", dist: fill < 0.12 ? "far" : fill > 0.7 ? "near" : "ok", sharp };
+  const live: Live = { light: mean < 60 ? "dark" : mean > 215 ? "bright" : "good", dist: fill < 0.12 ? "far" : fill > 0.7 ? "near" : "ok", sharp, black: mean < 10 && sharp < 0.05 };
   return { live, g, moved };
 }
 
@@ -293,7 +293,14 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
         <span className="absolute top-4 start-4 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-black tracking-wide text-white">
           <span className={`h-2 w-2 rounded-full ${scanning ? "animate-pulse bg-red-500" : "bg-white/40"}`} />LIVE SCAN
         </span>
-        {hint && (
+        {cam === "on" && live?.black && (
+          <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 rounded-2xl bg-black/80 p-4 text-center">
+            <Icon name="camera" className="mx-auto h-8 w-8 text-amber-300" />
+            <p className="mt-2 font-black text-amber-200">{t("الكاميرا شغّالة بس الصورة سودا", "The camera is on but the picture is black")}</p>
+            <p className="mt-1 text-sm text-white/80">{t("افتح غطا الكاميرا فوق الشاشة، أو اكبس زر الكاميرا بالكيبورد (أيقونة كاميرا عليها خط)، وتأكد إنها مش مستعملة ببرنامج تاني.", "Slide open the camera cover above the screen, or press the camera key on the keyboard (camera icon with a line), and make sure no other app uses it.")}</p>
+          </div>
+        )}
+        {hint && !live?.black && (
           <div className="absolute inset-x-0 bottom-5 flex justify-center px-4">
             <span className="rounded-full bg-white px-5 py-2 text-base font-black text-space shadow-lg">{t(hint.ar, hint.en)}</span>
           </div>
