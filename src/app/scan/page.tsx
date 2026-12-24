@@ -171,25 +171,63 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
   // camera opens on "Start scan" (prefers the back camera, takes any); stops when leaving the page
   const stream = useRef<MediaStream | null>(null);
   const [camErr, setCamErr] = useState("");
+  // all cameras on the device; laptops often also list an infrared (Windows Hello) or virtual camera that shows black
+  const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
+  const [camId, setCamId] = useState("");
+  const tried = useRef<Set<string>>(new Set());
+  const isIR = (l: string) => /\b(ir|infrared)\b|hello/i.test(l);
+  const attach = async (st: MediaStream) => {
+    stream.current?.getTracks().forEach((tr) => tr.stop());
+    stream.current = st;
+    const v = video.current;
+    if (!v) { setCam("on"); return; }
+    v.muted = true; v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("autoplay", "");
+    v.srcObject = st;
+    setCam("on"); // show the video right away: some phones only start painting it once it is visible
+    v.play().catch(() => {});
+    if (!v.videoWidth) await new Promise((r) => { v.addEventListener("loadedmetadata", r, { once: true }); setTimeout(r, 2500); });
+    v.play().catch(() => {});
+  };
+  const ask = (c: MediaTrackConstraints | true) => navigator.mediaDevices.getUserMedia({ video: c, audio: false });
+  const pickCam = async (id: string) => {
+    tried.current.add(id); setCamId(id); lastThumb.current = null; setLive(null);
+    try { await attach(await ask({ deviceId: { exact: id }, width: { ideal: 1920 } })); }
+    catch { try { await attach(await ask({ deviceId: { exact: id } })); } catch (e) { setCamErr((e as Error)?.name || ""); setCam("denied"); } }
+  };
   const openCam = async () => {
     setCam("starting"); setCamErr("");
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no api"), { name: "NoApi" });
-      const ask = (c: MediaTrackConstraints | true) => navigator.mediaDevices.getUserMedia({ video: c, audio: false });
-      // back camera first; any camera if that fails (some laptops reject the hints)
-      stream.current = await ask({ facingMode: { ideal: "environment" }, width: { ideal: 1920 } }).catch((e) => (e?.name === "NotAllowedError" ? Promise.reject(e) : ask(true)));
-      const v = video.current;
-      if (v) {
-        v.muted = true; v.setAttribute("muted", ""); v.setAttribute("playsinline", ""); v.setAttribute("autoplay", "");
-        v.srcObject = stream.current;
-        setCam("on"); // show the video right away: some phones only start painting it once it is visible
-        v.play().catch(() => {});
-        if (!v.videoWidth) await new Promise((r) => { v.addEventListener("loadedmetadata", r, { once: true }); setTimeout(r, 2500); });
-        v.play().catch(() => {});
-      } else setCam("on");
+      // phone: the back camera; computer: no facing hint (it can make some webcams pick the wrong one). Any camera if that fails.
+      const first: MediaTrackConstraints = desktop ? { width: { ideal: 1280 } } : { facingMode: { ideal: "environment" }, width: { ideal: 1920 } };
+      const st = await ask(first).catch((e) => (e?.name === "NotAllowedError" ? Promise.reject(e) : ask(true)));
+      const list = (await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[])).filter((d) => d.kind === "videoinput" && d.deviceId);
+      setCams(list);
+      const track = st.getVideoTracks()[0];
+      const id = track?.getSettings().deviceId || "";
+      if (id) { tried.current.add(id); setCamId(id); }
+      // got an infrared camera while a normal one exists: switch to the normal one
+      const normal = list.find((d) => !isIR(d.label) && d.deviceId !== id);
+      if (track && isIR(track.label) && normal) { st.getTracks().forEach((tr) => tr.stop()); await pickCam(normal.deviceId); }
+      else await attach(st);
       return true;
     } catch (e) { setCamErr((e as Error)?.name || ""); setCam("denied"); return false; }
   };
+  const nextCam = () => {
+    if (cams.length < 2) return;
+    const i = cams.findIndex((d) => d.deviceId === camId);
+    pickCam(cams[(i + 1) % cams.length].deviceId);
+  };
+  // black picture for ~2 s and another camera not tried yet: try it by itself
+  const blackRuns = useRef(0);
+  useEffect(() => {
+    if (!live) return;
+    blackRuns.current = live.black ? blackRuns.current + 1 : 0;
+    if (blackRuns.current === 3) {
+      const other = cams.find((d) => !tried.current.has(d.deviceId));
+      if (other) pickCam(other.deviceId);
+    }
+  }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => stream.current?.getTracks().forEach((tr) => tr.stop()), []);
 
   // motion sensor -> 360° coverage + "go slow" (only while scanning)
@@ -290,6 +328,11 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
           <path d="M50 0v12M50 88v12M0 50h12M88 50h12" strokeWidth=".6" />
           <path d="M30 30h-6v-6M70 30h6v-6M30 70h-6v6M70 70h6v6" strokeWidth=".7" />
         </svg>
+        {cam === "on" && cams.length > 1 && (
+          <button type="button" onClick={(e) => { e.stopPropagation(); nextCam(); }} className="absolute bottom-4 end-4 z-10 flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs font-bold text-white hover:bg-black/90">
+            <Icon name="refresh" className="h-3.5 w-3.5" />{t("بدّل الكاميرا", "Switch camera")} <span dir="ltr">{Math.max(1, cams.findIndex((d) => d.deviceId === camId) + 1)}/{cams.length}</span>
+          </button>
+        )}
         <span className="absolute top-4 start-4 flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-black tracking-wide text-white">
           <span className={`h-2 w-2 rounded-full ${scanning ? "animate-pulse bg-red-500" : "bg-white/40"}`} />LIVE SCAN
         </span>
@@ -297,7 +340,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
           <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 rounded-2xl bg-black/80 p-4 text-center">
             <Icon name="camera" className="mx-auto h-8 w-8 text-amber-300" />
             <p className="mt-2 font-black text-amber-200">{t("الكاميرا شغّالة بس الصورة سودا", "The camera is on but the picture is black")}</p>
-            <p className="mt-1 text-sm text-white/80">{t("افتح غطا الكاميرا فوق الشاشة، أو اكبس زر الكاميرا بالكيبورد (أيقونة كاميرا عليها خط)، وتأكد إنها مش مستعملة ببرنامج تاني.", "Slide open the camera cover above the screen, or press the camera key on the keyboard (camera icon with a line), and make sure no other app uses it.")}</p>
+            <p className="mt-1 text-sm text-white/80">{cams.length > 1 ? t("جرّب \"بدّل الكاميرا\" تحت. إذا كلهن سود: ", "Try \"Switch camera\" below. If all are black: ") : ""}{t("افتح غطا الكاميرا فوق الشاشة، أو اكبس زر الكاميرا بالكيبورد (أيقونة كاميرا عليها خط)، وتأكد إنها مش مستعملة ببرنامج تاني.", "Slide open the camera cover above the screen, or press the camera key on the keyboard (camera icon with a line), and make sure no other app uses it.")}</p>
           </div>
         )}
         {hint && !live?.black && (
