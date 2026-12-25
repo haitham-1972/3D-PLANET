@@ -137,6 +137,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
   // how coverage is measured: the phone's motion sensor, or (no sensor / computer) how much the camera view changes
   const [mode, setMode] = useState<"detect" | "sensor" | "motion">("detect");
   const desktop = useDesktop();
+  const inApp = useInAppBrowser();
   const binsRef = useRef(bins);
   const scanRef = useRef(false);
   useEffect(() => { binsRef.current = bins; }, [bins]);
@@ -191,7 +192,11 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
     if (!v.videoWidth) await new Promise((r) => { v.addEventListener("loadedmetadata", r, { once: true }); setTimeout(r, 2500); });
     v.play().catch(() => {});
   };
-  const ask = (c: MediaTrackConstraints | true) => navigator.mediaDevices.getUserMedia({ video: c, audio: false });
+  // some in-app browsers never answer the camera request: give up after 15 s with a clear message
+  const ask = (c: MediaTrackConstraints | true) => Promise.race([
+    navigator.mediaDevices.getUserMedia({ video: c, audio: false }),
+    new Promise<never>((_, rej) => setTimeout(() => rej(Object.assign(new Error("timeout"), { name: "TimeoutError" })), 15000)),
+  ]);
   const pickCam = async (id: string) => {
     tried.current.add(id); setCamId(id); lastThumb.current = null; setLive(null);
     try { await attach(await ask({ deviceId: { exact: id }, width: { ideal: 1920 } })); }
@@ -200,7 +205,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
   const openCam = async () => {
     setCam("starting"); setCamErr("");
     try {
-      if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no api"), { name: "NoApi" });
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no api"), { name: "NoApi" });
       // phone: the back camera; computer: no facing hint (it can make some webcams pick the wrong one). Any camera if that fails.
       const first: MediaTrackConstraints = desktop ? { width: { ideal: 1920 } } : { facingMode: { ideal: "environment" }, width: { ideal: 1920 } };
       const st = await ask(first).catch((e) => (e?.name === "NotAllowedError" ? Promise.reject(e) : ask(true)));
@@ -274,7 +279,9 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
   // the camera is asked alone (asking the iPhone motion sensor in the same tap can block the camera prompt);
   // the motion sensor is asked on the first "Take a photo" tap
   const motionAsked = useRef(false);
+  const frameRef = useRef<HTMLDivElement>(null);
   const start = async () => {
+    frameRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     if (cam !== "on" && !(await openCam())) return;
     setScanning(true); markNext(look(true));
   };
@@ -300,9 +307,15 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
   return (
     <>
     <ScanStatus state={canUpload ? "ready" : "scanning"} shots={covered} idle={!scanning} />
+    {inApp && (
+      <div className="mb-4 flex items-start gap-3 rounded-2xl border border-amber-400/50 bg-amber-400/10 p-4 text-sm text-amber-100">
+        <Icon name="camera" className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+        <span>{t("فاتح الصفحة من جوّا تطبيق، وهون الكاميرا غالباً ما بتشتغل. اكبس النقاط (⋮ أو …) فوق واختار \"افتح بالمتصفح\" أو \"Open in Chrome / Safari\".", "You opened this page inside an app, where the camera usually doesn't work. Tap the menu (⋮ or …) and choose \"Open in browser\" / \"Open in Chrome / Safari\".")}</span>
+      </div>
+    )}
     <div className="grid gap-5 lg:grid-cols-[1.3fr_1fr]">
       {/* live scan frame */}
-      <div onClick={() => { if (!scanning && cam !== "starting") start(); }} role={scanning ? undefined : "button"} aria-label={scanning ? undefined : t("ابدأ المسح", "Start scan")} className={`relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-orange-500/40 bg-black lg:max-w-none lg:aspect-[4/3] ${scanning ? "" : "cursor-pointer"}`}>
+      <div ref={frameRef} onClick={() => { if (!scanning && cam !== "starting") start(); }} role={scanning ? undefined : "button"} aria-label={scanning ? undefined : t("ابدأ المسح", "Start scan")} className={`relative mx-auto aspect-[3/4] w-full max-w-[520px] overflow-hidden rounded-[2rem] border border-orange-500/40 bg-black lg:max-w-none lg:aspect-[4/3] ${scanning ? "" : "cursor-pointer"}`}>
         <video ref={video} playsInline muted autoPlay className="absolute inset-0 h-full w-full object-cover" />
         {cam !== "on" && (
           <div className="absolute inset-0 grid place-items-center bg-gradient-to-b from-[#161a4a] to-[#0b0d27] p-6 text-center">
@@ -315,7 +328,9 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
                   ? t("الكاميرا مستعملة ببرنامج تاني. سكّره واكبس هون مرة تانية.", "The camera is busy in another app. Close it and tap here again.")
                   : camErr === "NotFoundError" || camErr === "OverconstrainedError"
                     ? t("ما لقينا كاميرا على هالجهاز. ارفع صور أو فيديو للغرض.", "No camera found on this device. Upload photos or a video instead.")
-                    : t("ما قدرنا نفتح الكاميرا. اكبس هون مرة تانية، أو ارفع صور أو فيديو للغرض.", "Couldn't open the camera. Tap here again, or upload photos or a video.")}</p>}
+                    : camErr === "NoApi" || camErr === "TimeoutError"
+                      ? t("هالمتصفح ما بيفتح الكاميرا. انسخ الرابط وافتحه بـ Chrome أو Safari (مش من جوّا واتساب أو انستغرام أو تطبيق تاني).", "This browser can't open the camera. Open the link in Chrome or Safari (not inside WhatsApp, Instagram or another app).")
+                      : t("ما قدرنا نفتح الكاميرا. اكبس هون مرة تانية، أو ارفع صور أو فيديو للغرض.", "Couldn't open the camera. Tap here again, or upload photos or a video.")}</p>}
             </div>
           </div>
         )}
@@ -376,7 +391,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
           <p className="mt-1 text-xs text-muted">{t(`${covered} صور ملتقطة · بتلزم ${MIN_SHOTS} على الأقل، وكل ما زادت بتطلع أدق`, `${covered} photos · at least ${MIN_SHOTS} needed, more gives more detail`)}</p>
         </div>
         {!scanning
-          ? <button type="button" onClick={start} disabled={cam === "starting"} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{t("ابدأ المسح", "Start scan")}</button>
+          ? <button type="button" onClick={start} disabled={cam === "starting"} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{cam === "starting" ? t("جاري فتح الكاميرا…", "Opening camera…") : t("ابدأ المسح", "Start scan")}</button>
           : <button type="button" onClick={shoot} disabled={ready} className="btn w-full bg-orange-500 text-lg font-black text-white hover:bg-orange-600 disabled:opacity-50"><Icon name="camera" />{t("التقط صورة", "Take a photo")}</button>}
         <button type="button" disabled={!canUpload} onClick={() => onUpload(framesRef.current)} className="btn btn-primary w-full text-lg disabled:opacity-40">
           {t("OK · ابنِ المجسم", "OK · Build the model")}
@@ -397,6 +412,11 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
     </div>
     </>
   );
+}
+
+/** Opened inside WhatsApp, Instagram, Facebook, Snapchat, LINE or an Android web view, where the camera often fails. */
+function useInAppBrowser() {
+  return useSyncExternalStore(() => () => {}, () => /FBAN|FBAV|Instagram|WhatsApp|Snapchat|Line\/|MicroMessenger|; wv\)|GSA\//i.test(navigator.userAgent), () => false);
 }
 
 /** On a computer: a QR code that opens this same page on the phone, where the real 360° scan works. */
