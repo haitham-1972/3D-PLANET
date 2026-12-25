@@ -623,10 +623,14 @@ function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => vo
   return (
     <div>
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-xl font-black">{t("ملفك جاهز للطباعة", "Your file is ready to print")}</h2>
+        <h2 className="text-xl font-black">{model.ai ? t("مجسم المسح جاهز", "Your scanned model is ready") : t("ملفك جاهز للطباعة", "Your file is ready to print")}</h2>
         <div className="flex flex-wrap gap-2">
-          <button className="btn btn-ghost !min-h-10 text-sm" onClick={onAnother}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
-          <button className="btn btn-ghost !min-h-10 text-sm text-red-300 hover:bg-red-500/15" onClick={onAnother}><Icon name="trash" className="h-4 w-4" />{t("احذف", "Delete")}</button>
+          {model.ai
+            ? <button className="btn !min-h-10 bg-red-500/15 text-sm font-bold text-red-200 hover:bg-red-500/25" onClick={onAnother}><Icon name="refresh" className="h-4 w-4" />{t("إلغاء الشكل · امسح من جديد", "Cancel shape · Scan again")}</button>
+            : <>
+                <button className="btn btn-ghost !min-h-10 text-sm" onClick={onAnother}><Icon name="refresh" className="h-4 w-4" />{t("ملف آخر", "Another file")}</button>
+                <button className="btn btn-ghost !min-h-10 text-sm text-red-300 hover:bg-red-500/15" onClick={onAnother}><Icon name="trash" className="h-4 w-4" />{t("احذف", "Delete")}</button>
+              </>}
         </div>
       </div>
       {model.ai && (
