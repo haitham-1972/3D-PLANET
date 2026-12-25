@@ -6,8 +6,8 @@
 //   POST  multipart: view (1-4, in order around the object)  -> { id }
 //         (older pages send front / back: still accepted)
 //   GET   ?id=...                                              -> { status, position?, url? }
-// Price (Dec 2026): Meshy 7.5 $0.80 per model (untextured); Rodin 2.5 $0.40; Hunyuan $0.375, +$0.15 with a back photo.
-// Default engine "both": Meshy + Rodin together ($1.20 a scan), the customer picks the closer one.
+// Price (Dec 2026): Meshy 7.5 $1.20 textured ($0.80 untextured); Rodin 2.5 $0.40; Hunyuan $0.375, +$0.15 with a back photo.
+// Default engine "both": Meshy + Rodin together ($1.60 a scan), the customer picks the closer one.
 import { fal } from "@fal-ai/client";
 
 const MESHY = process.env.FAL_MULTI_IMAGE_TO_3D_MODEL || "meshy/v7.5/multi-image-to-3d";
@@ -79,7 +79,8 @@ async function meshy(urls: string[]) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { request_id } = await fal.queue.submit(MESHY as any, { input: {
       image_urls: urls,
-      should_texture: false,        // shape only: we print in filament colours
+      should_texture: true,         // the colours are carved into the shape on the page (eyes, brows, beard): $1.20 instead of $0.80
+      texture_resolution: "2k",
       should_remesh: true,          // keep it to target_polycount (raw output can be 3M+ triangles, too heavy for phones)
       target_polycount: 300000,     // Meshy's maximum: finer face and surface detail
       symmetry_mode: "off",         // real faces and objects aren't perfectly symmetric; keep them as photographed
@@ -96,7 +97,7 @@ async function rodin(urls: string[]) {
       image_urls: urls.slice(0, 5),
       tier: "Gen-2.5-High",
       geometry_file_format: "glb",
-      material: "None",            // shape only: we print in filament colours
+      material: "PBR",             // colour texture, carved into the shape on the page (same $0.40)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any });
     return `r_${request_id}`;

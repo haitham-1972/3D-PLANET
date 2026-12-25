@@ -186,23 +186,101 @@ async function read3MF(buf: ArrayBuffer): Promise<Mesh> {
   return { verts: w.result(), idx: ib.result() };
 }
 
-/** GLB / glTF binary (what AI photo-to-3D services return). Y-up -> Z-up. */
-export async function readGLB(buf: ArrayBuffer): Promise<Mesh> {
+/** GLB / glTF binary (what AI photo-to-3D services return). Y-up -> Z-up.
+ *  With carve: the model's colour texture is turned into shallow relief (see carveDetail). */
+export async function readGLB(buf: ArrayBuffer, opts: { carve?: boolean } = {}): Promise<Mesh> {
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const gltf = await new GLTFLoader().parseAsync(buf, "");
   gltf.scene.updateMatrixWorld(true);
   const w = new Welder(1 << 16), ib = new IdxBuf(1 << 16), v = new THREE.Vector3();
   const upZ = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  // per welded vertex: summed "darker than around it" from the texture, and how many samples
+  let dSum = new Float32Array(1 << 16), dCnt = new Uint16Array(1 << 16);
+  const grow = (n: number) => { if (n < dSum.length) return; let l = dSum.length; while (l <= n) l *= 2; const a = new Float32Array(l); a.set(dSum); dSum = a; const c = new Uint16Array(l); c.set(dCnt); dCnt = c; };
+  const detailCache = new Map<unknown, { d: Float32Array; W: number; H: number } | null>();
   gltf.scene.traverse((o) => {
     const m = o as THREE.Mesh; if (!m.isMesh) return;
     const pos = m.geometry.getAttribute("position"); const mat = upZ.clone().multiply(m.matrixWorld);
+    const uv = m.geometry.getAttribute("uv");
+    const map = opts.carve && uv ? ((Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial)?.map : null;
+    let det: { d: Float32Array; W: number; H: number } | null = null;
+    if (map?.image) {
+      if (!detailCache.has(map.image)) detailCache.set(map.image, textureDetail(map.image as CanvasImageSource & { width: number; height: number }));
+      det = detailCache.get(map.image) ?? null;
+    }
     const ids = new Uint32Array(pos.count);
-    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(mat); ids[i] = w.add(v.x, v.y, v.z); }
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mat); ids[i] = w.add(v.x, v.y, v.z);
+      if (det && uv) {
+        const u = uv.getX(i) - Math.floor(uv.getX(i)), t = uv.getY(i) - Math.floor(uv.getY(i));
+        const x = Math.min(det.W - 1, Math.floor(u * det.W)), y = Math.min(det.H - 1, Math.floor(t * det.H));
+        grow(ids[i]); dSum[ids[i]] += det.d[y * det.W + x]; dCnt[ids[i]]++;
+      }
+    }
     const ix = m.geometry.index;
     const n = ix ? ix.count : pos.count;
     for (let i = 0; i + 2 < n; i += 3) ib.push3(ids[ix ? ix.getX(i) : i], ids[ix ? ix.getX(i + 1) : i + 1], ids[ix ? ix.getX(i + 2) : i + 2]);
   });
-  return { verts: w.result(), idx: ib.result() };
+  const mesh = { verts: w.result(), idx: ib.result() };
+  if (opts.carve && detailCache.size) {
+    const N = mesh.verts.length / 3, d = new Float32Array(N);
+    for (let i = 0; i < N && i < dCnt.length; i++) if (dCnt[i]) d[i] = dSum[i] / dCnt[i];
+    carveDetail(mesh, d);
+  }
+  return mesh;
+}
+
+/** From a colour texture: how much darker each pixel is than its surroundings (0..1).
+ *  Only small dark features count (pupils, iris rims, lid lines, brows, beard hair); broad shadows and dark
+ *  clothes are about as dark as their surroundings, so they stay flat. */
+function textureDetail(img: CanvasImageSource & { width: number; height: number }) {
+  const S = Math.min(1024, img.width || 1024);
+  const W = S, H = Math.max(1, Math.round((S * (img.height || S)) / (img.width || S)));
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d", { willReadFrequently: true }); if (!x) return null;
+  x.drawImage(img, 0, 0, W, H);
+  const px = x.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
+  for (let i = 0; i < L.length; i++) L[i] = (px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11) / 255;
+  const r = Math.max(2, Math.round(W * 0.012)); // ~ the size of an eye in the texture
+  const B = boxBlur(boxBlur(L, W, H, r), W, H, r);
+  const d = new Float32Array(W * H);
+  for (let i = 0; i < d.length; i++) d[i] = Math.max(0, B[i] - L[i]);
+  return { d, W, H };
+}
+
+function boxBlur(src: Float32Array, W: number, H: number, r: number) {
+  const tmp = new Float32Array(W * H), out = new Float32Array(W * H), k = 1 / (2 * r + 1);
+  for (let y = 0; y < H; y++) { let s = 0; const o = y * W; for (let i = -r; i <= r; i++) s += src[o + Math.min(W - 1, Math.max(0, i))];
+    for (let x = 0; x < W; x++) { tmp[o + x] = s * k; s += src[o + Math.min(W - 1, x + r + 1)] - src[o + Math.max(0, x - r)]; } }
+  for (let x = 0; x < W; x++) { let s = 0; for (let i = -r; i <= r; i++) s += tmp[Math.min(H - 1, Math.max(0, i)) * W + x];
+    for (let y = 0; y < H; y++) { out[y * W + x] = s * k; s += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x]; } }
+  return out;
+}
+
+/** Push vertices inward along their normal where the texture is darker than around it:
+ *  up to ~0.6 % of the model size (0.6 mm on a 10 cm bust), a little smoothed so it prints clean. */
+export function carveDetail(m: Mesh, d: Float32Array) {
+  const V = m.verts, I = m.idx, N = V.length / 3, nrm = new Float32Array(V.length);
+  for (let t = 0; t < I.length; t += 3) {
+    const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
+    const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const k of [a, b, c]) { nrm[k] += nx; nrm[k + 1] += ny; nrm[k + 2] += nz; }
+  }
+  // one smoothing pass over neighbours so single noisy vertices don't spike
+  const sum = new Float32Array(N), cnt = new Uint16Array(N);
+  for (let t = 0; t < I.length; t += 3) for (let j = 0; j < 3; j++) { const p = I[t + j], q = I[t + (j + 1) % 3]; sum[p] += d[q]; cnt[p]++; sum[q] += d[p]; cnt[q]++; }
+  let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < V.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], V[i + k]); max[k] = Math.max(max[k], V[i + k]); }
+  const size = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+  const depthMax = size * 0.006, thr = 0.04;
+  for (let i = 0; i < N; i++) {
+    const s = cnt[i] ? (d[i] * 0.5 + (sum[i] / cnt[i]) * 0.5) : d[i];
+    if (s <= thr) continue;
+    const depth = Math.min(depthMax, ((s - thr) / 0.25) * depthMax);
+    const l = Math.hypot(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) || 1;
+    for (let k = 0; k < 3; k++) V[i * 3 + k] -= (nrm[i * 3 + k] / l) * depth;
+  }
 }
 
 /** Scale a mesh so its longest side is `mm` and it sits on the bed (z = 0). */

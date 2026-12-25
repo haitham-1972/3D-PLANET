@@ -172,7 +172,7 @@ export async function photosTo3D(files: Blob[], onStatus: (s: AIStatus) => void,
       if (!gr.ok) throw new Error(`download_failed ${gr.status}`);
       const glb = await gr.arrayBuffer();
       onStatus({ phase: "repair" });
-      const raw = fitTo(await readGLB(glb), DEFAULT_SIZE_MM);
+      const raw = fitTo(await readGLB(glb, { carve: true }), DEFAULT_SIZE_MM); // eyes, lids, brows, beard from the colours
       const done = await processMesh(raw, glb.byteLength / 1048576);
       out.push({ mesh: done.mesh, report: done.report, stl: done.stl, engine: u.id.slice(0, 1) });
     } catch (e) { lastErr = (e as Error).message; }
