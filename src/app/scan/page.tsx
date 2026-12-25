@@ -33,7 +33,7 @@ async function askMotionPermission() {
 type Stage = "intro" | "capture" | "processing" | "result" | "model" | "few" | "ai";
 const MIN_PHOTOS = 20; // photogrammetry needs many overlapping views
 const MIN_SHOTS = 4;   // in-site camera: Meshy builds from up to 4 views, so 4 is enough to start
-type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport; ai?: boolean; photo?: Blob };
+type Model3D = { geo: THREE.BufferGeometry; name: string; stl: Blob; report: MeshReport; ai?: boolean; photo?: Blob; options?: Model3D[] };
 const isMediaFile = (f: File) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|mp4|mov|webm)$/i.test(f.name);
 const BINS = 36; // 10° each
 
@@ -75,7 +75,7 @@ export default function ScanPage() {
         {stage === "model" && model && <ScanStatus state="done" />}
         {stage === "model" && model && <ModelResult model={model} onAnother={() => { setModel(null); setFrames([]); setStage("capture"); }} />}
         {stage === "capture" && <Capture onFiles={onFiles} onUpload={(f) => { setFrames(f); setStage(ai === "ready" ? "ai" : "processing"); }} />}
-        {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { setModel({ ...m, photo: frames.find((f) => !f.type.startsWith("video/")) }); setStage("model"); }} onFail={(e) => { setErr(e); setStage("capture"); }} />}
+        {stage === "ai" && <AIProcessing frames={frames} onDone={(m) => { const photo = frames.find((f) => !f.type.startsWith("video/")); setModel({ ...m, photo, options: m.options?.map((o) => ({ ...o, photo })) }); setStage("model"); }} onFail={(e) => { setErr(e); setStage("capture"); }} />}
         {stage === "processing" && (model === null && frames.length ? <Processing frames={frames} onDone={(r) => { setResult(r); setStage("result"); }} /> : <div className="grid place-items-center rounded-3xl border border-line bg-card p-10 font-black"><span className="h-8 w-8 animate-spin rounded-full border-4 border-cyan border-t-transparent" /><span className="mt-3">{t("جاري معالجة الملف…", "Processing your file…")}</span></div>)}
         {stage === "result" && result && <Result result={result} onRescan={() => { setResult(null); setFrames([]); setStage("capture"); }} />}
       </div>
@@ -621,9 +621,12 @@ function PhotosReady({ files, ai, onConvert, onDemo, onCamera, onBack, onFiles }
   );
 }
 
-function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => void }) {
+function ModelResult({ model: base, onAnother }: { model: Model3D; onAnother: () => void }) {
   const { t } = useLang();
   const [added, setAdded] = useState(false);
+  // two versions from two AI engines: the customer picks the one that looks more like them
+  const [pick, setPick] = useState(0);
+  const model = base.options?.[pick] ?? base;
   return (
     <div>
       <div className="mb-4 flex items-center justify-between">
@@ -637,6 +640,19 @@ function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => vo
               </>}
         </div>
       </div>
+      {base.options && base.options.length > 1 && (
+        <div className="mb-4 rounded-2xl border border-orange-500/40 bg-orange-500/10 p-4">
+          <p className="font-black">{t("عملنالك نسختين. اختار الأشبه:", "We made two versions. Pick the closer one:")}</p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {base.options.map((_, i) => (
+              <button key={i} type="button" onClick={() => setPick(i)} className={`btn !min-h-11 font-black ${pick === i ? "bg-orange-500 text-white" : "btn-ghost"}`}>
+                {pick === i && <Icon name="check" className="h-4 w-4" />}{t(`النسخة ${i + 1}`, `Version ${i + 1}`)}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted">{t("لفّ المجسم تحت وقارن، والطباعة بتكون للنسخة المختارة.", "Rotate the model below to compare; the chosen version is the one we print.")}</p>
+        </div>
+      )}
       {model.ai && (
         <div className="mb-4 flex gap-3 rounded-2xl border border-cyan/40 bg-cyan/10 p-4 text-sm">
           <Icon name="sparkle" className="h-5 w-5 shrink-0 text-cyan" />
@@ -644,7 +660,7 @@ function ModelResult({ model, onAnother }: { model: Model3D; onAnother: () => vo
         </div>
       )}
       <MeshReportCard report={model.report} onDownload={model.ai ? undefined : () => download(model.stl, model.name.replace(/\.[^.]+$/, "") + "-3dplanet.stl")} />
-      <PrintQuote geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} side={<LithoSide photo={model.photo} />} />
+      <PrintQuote key={pick} geometry={model.geo} fileName={model.name} onAdded={() => setAdded(true)} side={<LithoSide photo={model.photo} />} />
       {added && <p className="mt-3 font-bold text-emerald-300">{t("انضاف للسلة ✓", "Added to cart ✓")} <Link href="/cart" className="underline">{t("روح للسلة", "Go to cart")}</Link></p>}
     </div>
   );
@@ -660,7 +676,10 @@ function AIProcessing({ frames, onDone, onFail }: { frames: Blob[]; onDone: (m: 
     if (!started.current) {
       started.current = true;
       photosTo3D(frames, setSt)
-        .then((r) => onDone({ geo: toGeometry(r.mesh), name: "ai-scan.stl", stl: r.stl, report: r.report, ai: true }))
+        .then((rs) => {
+          const ms: Model3D[] = rs.map((r) => ({ geo: toGeometry(r.mesh), name: "ai-scan.stl", stl: r.stl, report: r.report, ai: true }));
+          onDone({ ...ms[0], options: ms.length > 1 ? ms : undefined });
+        })
         .catch((e: Error) => onFail(e.message === "daily_limit"
           ? t("وصلت للحد اليومي للمعاينات المجانية. جرّب بكرة أو راسلنا على واتساب.", "You reached today's free preview limit. Try tomorrow or message us on WhatsApp.")
           : e.message === "video_unreadable"

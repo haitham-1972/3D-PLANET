@@ -150,7 +150,7 @@ function PhotoTo3D({ file, onModel, onDelete }: { file: File; onDelete: () => vo
   async function convert() {
     setErr(""); setBusy("prepare");
     try {
-      const r = await photosTo3D([file], (s) => setBusy(s.phase));
+      const [r] = await photosTo3D([file], (s) => setBusy(s.phase), { single: true });
       onModel({ geo: toGeometry(r.mesh), name: file.name.replace(/\.[^.]+$/, "") + "-3d.stl", stl: r.stl, report: r.report });
     } catch (e) {
       setErr((e as Error).message === "daily_limit"

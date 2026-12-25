@@ -135,32 +135,48 @@ async function fitUpload(views: Blob[]): Promise<Blob[]> {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function photosTo3D(files: Blob[], onStatus: (s: AIStatus) => void): Promise<{ mesh: Mesh; report: MeshReport; stl: Blob }> {
+export type AIResult = { mesh: Mesh; report: MeshReport; stl: Blob; engine: string };
+
+/** Photos -> one or two 3D models (the server can build with two engines; the customer then picks the closer one). */
+export async function photosTo3D(files: Blob[], onStatus: (s: AIStatus) => void, opts: { single?: boolean } = {}): Promise<AIResult[]> {
   onStatus({ phase: "prepare" });
   const views = await pickViews(files);
   onStatus({ phase: "upload" });
   const fd = new FormData(); views.forEach((v, i) => fd.append("view", v, `view${i + 1}.jpg`));
+  if (opts.single) fd.append("single", "1");
   const sub = await fetch("/api/scan3d", { method: "POST", body: fd });
   if (!sub.ok) { const j = await sub.json().catch(() => ({})); throw new Error(j.detail ? `${j.error}: ${j.detail}` : j.error || `submit_failed ${sub.status}`); }
-  const { id } = await sub.json();
+  const j = await sub.json() as { id: string; ids?: string[] };
+  const ids = j.ids?.length ? j.ids : [j.id];
   const started = Date.now();
-  let url = "";
-  while (!url) {
-    await wait(3000);
-    if (Date.now() - started > 8 * 60 * 1000) throw new Error("timeout");
-    const r = await fetch(`/api/scan3d?id=${encodeURIComponent(id)}`);
-    const s = await r.json();
-    if (s.status === "COMPLETED" && s.url) url = s.url;
-    else if (s.status === "IN_QUEUE") onStatus({ phase: "queue", position: s.position });
-    else if (s.status === "IN_PROGRESS") onStatus({ phase: "build" });
-    else if (!r.ok) throw new Error(s.detail ? `${s.error}: ${s.detail}` : s.error || `failed ${r.status}`);
-  }
+  // wait for every job; one that fails is dropped as long as another one worked
+  const urls = await Promise.all(ids.map(async (id) => {
+    while (Date.now() - started < 8 * 60 * 1000) {
+      await wait(3000);
+      const r = await fetch(`/api/scan3d?id=${encodeURIComponent(id)}`).catch(() => null);
+      if (!r) continue;
+      const s = await r.json().catch(() => ({}));
+      if (s.status === "COMPLETED" && s.url) return { id, url: s.url as string };
+      if (s.status === "IN_QUEUE") onStatus({ phase: "queue", position: s.position });
+      else if (s.status === "IN_PROGRESS") onStatus({ phase: "build" });
+      else if (!r.ok) return { id, err: s.detail ? `${s.error}: ${s.detail}` : s.error || `failed ${r.status}` };
+    }
+    return { id, err: "timeout" };
+  }));
+  const out: AIResult[] = []; let lastErr = "";
   onStatus({ phase: "download" });
-  const gr = await fetch(url).catch(() => null);
-  if (!gr || !gr.ok) throw new Error(`download_failed ${gr?.status ?? ""}`);
-  const glb = await gr.arrayBuffer();
-  onStatus({ phase: "repair" });
-  const raw = fitTo(await readGLB(glb), DEFAULT_SIZE_MM);
-  const done = await processMesh(raw, glb.byteLength / 1048576);
-  return { mesh: done.mesh, report: done.report, stl: done.stl };
+  for (const u of urls) {
+    if (!("url" in u) || !u.url) { lastErr = (u as { err?: string }).err || "failed"; continue; }
+    try {
+      const gr = await fetch(u.url);
+      if (!gr.ok) throw new Error(`download_failed ${gr.status}`);
+      const glb = await gr.arrayBuffer();
+      onStatus({ phase: "repair" });
+      const raw = fitTo(await readGLB(glb), DEFAULT_SIZE_MM);
+      const done = await processMesh(raw, glb.byteLength / 1048576);
+      out.push({ mesh: done.mesh, report: done.report, stl: done.stl, engine: u.id.slice(0, 1) });
+    } catch (e) { lastErr = (e as Error).message; }
+  }
+  if (!out.length) throw new Error(lastErr || "failed");
+  return out;
 }
