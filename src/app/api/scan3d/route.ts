@@ -61,8 +61,8 @@ async function post(req: Request) {
     const { request_id } = await fal.queue.submit(MESHY as any, { input: {
       image_urls: urls,
       should_texture: false,        // shape only: we print in filament colours
-      target_polycount: 100000,     // enough detail for a 10-20 cm print
-      symmetry_mode: "auto",
+      target_polycount: 300000,     // Meshy's maximum: finer face and surface detail
+      symmetry_mode: "off",         // real faces and objects aren't perfectly symmetric; keep them as photographed
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any });
     return Response.json({ id: `m_${request_id}` });

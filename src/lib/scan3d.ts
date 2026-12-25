@@ -45,6 +45,8 @@ function once(el: HTMLMediaElement, ev: string, ms: number) {
   });
 }
 
+const VIEW_MAX = 1600; // px, longest side of each view sent to the 3D model (4 views stay under the 4.5 MB upload limit)
+
 async function videoFrames(file: Blob, count: number): Promise<Blob[]> {
   const v = document.createElement("video");
   v.muted = true; v.playsInline = true; v.preload = "auto";
@@ -57,13 +59,20 @@ async function videoFrames(file: Blob, count: number): Promise<Blob[]> {
     try { await v.play(); v.pause(); } catch { /* not allowed: seeking usually still works */ }
     let dur = v.duration;
     if (!isFinite(dur) || dur <= 0) { v.currentTime = 1e7; await once(v, "seeked", 8000).catch(() => {}); dur = v.currentTime || 1; }
+    // 3 candidate frames in each quarter of the video; keep the sharpest of each quarter
     const out: Blob[] = [];
     for (let i = 0; i < count; i++) {
-      const t = (dur * (i + 0.5)) / count;
-      if (Math.abs(v.currentTime - t) > 0.01) { v.currentTime = t; await once(v, "seeked", 8000); }
-      out.push(await shrink(v, v.videoWidth, v.videoHeight));
+      const c = document.createElement("canvas");
+      let bestS = -1;
+      for (const f of [0.2, 0.5, 0.8]) {
+        const t = (dur * (i + f)) / count;
+        if (Math.abs(v.currentTime - t) > 0.01) { v.currentTime = t; await once(v, "seeked", 8000); }
+        const s = sharpness(v, v.videoWidth, v.videoHeight);
+        if (s > bestS) { bestS = s; c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d")!.drawImage(v, 0, 0); }
+      }
+      out.push(await shrink(c, c.width, c.height, VIEW_MAX));
     }
-    return out;
+    return fitUpload(out);
   } finally { URL.revokeObjectURL(v.src); }
 }
 
@@ -71,7 +80,7 @@ async function shrink(src: CanvasImageSource, w: number, h: number, max = 1280):
   const k = Math.min(1, max / Math.max(w, h));
   const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
   c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
-  return new Promise((r) => c.toBlob((b) => r(b!), "image/jpeg", 0.88));
+  return new Promise((r) => c.toBlob((b) => r(b!), "image/jpeg", max > 1280 ? 0.9 : 0.88));
 }
 
 async function shrinkFile(f: Blob): Promise<Blob> {
@@ -79,15 +88,49 @@ async function shrinkFile(f: Blob): Promise<Blob> {
   const b = await shrink(bmp, bmp.width, bmp.height); bmp.close(); return b;
 }
 
-/** Up to 4 views spread round the object (front, side, back, other side), in that order. */
+/** How sharp a picture is (spread of the Laplacian on a small grey copy): blurred or shaky shots score low. */
+function sharpness(src: CanvasImageSource, w: number, h: number) {
+  const W = 160, H = Math.max(1, Math.round((W * h) / w));
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d", { willReadFrequently: true })!; x.drawImage(src, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data; const g = new Float32Array(W * H);
+  for (let i = 0; i < g.length; i++) g[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+  let m = 0, v = 0, n = 0;
+  for (let y = 1; y < H - 1; y++) for (let k = y * W + 1; k < y * W + W - 1; k++) { const l = 4 * g[k] - g[k - 1] - g[k + 1] - g[k - W] - g[k + W]; m += l; v += l * l; n++; }
+  m /= n; return v / n - m * m;
+}
+
+/** Up to 4 views spread round the object (front, side, back, other side), in that order:
+ *  the shots are split into 4 equal parts of the walk round, and the sharpest of each part is sent. */
 export async function pickViews(files: Blob[]): Promise<Blob[]> {
   const vid = files.find(isVideo);
   if (vid) return videoFrames(vid, 4);
   const imgs = files.filter((f) => !isVideo(f));
   if (!imgs.length) throw new Error("no_images");
   const n = Math.min(4, imgs.length);
-  const picks = Array.from({ length: n }, (_, i) => imgs[Math.floor((i * imgs.length) / n)]);
-  return Promise.all(picks.map(shrinkFile));
+  const out: Blob[] = [];
+  for (let part = 0; part < n; part++) {
+    const from = Math.floor((part * imgs.length) / n), to = Math.max(from + 1, Math.floor(((part + 1) * imgs.length) / n));
+    const group = imgs.slice(from, to);
+    const step = Math.max(1, Math.ceil(group.length / 8)); // look at up to 8 shots per part
+    let best: { s: number; bmp: ImageBitmap } | null = null;
+    for (let i = 0; i < group.length; i += step) {
+      try {
+        const bmp = await createImageBitmap(group[i]);
+        const s = sharpness(bmp, bmp.width, bmp.height);
+        if (!best || s > best.s) { best?.bmp.close(); best = { s, bmp }; } else bmp.close();
+      } catch { /* undecodable shot: skip it */ }
+    }
+    if (best) { out.push(await shrink(best.bmp, best.bmp.width, best.bmp.height, VIEW_MAX)); best.bmp.close(); }
+    else out.push(group[0]);
+  }
+  return fitUpload(out);
+}
+
+/** Keep the 4 views together under the server's upload limit: shrink again if a very detailed scene made them big. */
+async function fitUpload(views: Blob[]): Promise<Blob[]> {
+  if (views.reduce((a, b) => a + b.size, 0) <= 3.6 * 1048576) return views;
+  return Promise.all(views.map(async (v) => { try { const bmp = await createImageBitmap(v); const b = await shrink(bmp, bmp.width, bmp.height, 1280); bmp.close(); return b; } catch { return v; } }));
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

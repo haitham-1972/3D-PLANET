@@ -147,7 +147,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
     const v = video.current;
     if (!v || !v.videoWidth) return { moved: 0, dark: false };
     canvas.current ??= document.createElement("canvas");
-    const W = Math.min(1280, v.videoWidth); const c = canvas.current; c.width = W; c.height = Math.round((W * v.videoHeight) / v.videoWidth);
+    const W = Math.min(1920, v.videoWidth); /* full detail; the 4 sharpest are shrunk to 1600 px before sending */ const c = canvas.current; c.width = W; c.height = Math.round((W * v.videoHeight) / v.videoWidth);
     c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
     thumbC.current ??= document.createElement("canvas");
     const a = analyse(c, thumbC.current, lastThumb.current);
@@ -199,7 +199,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no api"), { name: "NoApi" });
       // phone: the back camera; computer: no facing hint (it can make some webcams pick the wrong one). Any camera if that fails.
-      const first: MediaTrackConstraints = desktop ? { width: { ideal: 1280 } } : { facingMode: { ideal: "environment" }, width: { ideal: 1920 } };
+      const first: MediaTrackConstraints = desktop ? { width: { ideal: 1920 } } : { facingMode: { ideal: "environment" }, width: { ideal: 1920 } };
       const st = await ask(first).catch((e) => (e?.name === "NotAllowedError" ? Promise.reject(e) : ask(true)));
       const list = (await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[])).filter((d) => d.kind === "videoinput" && d.deviceId);
       setCams(list);
