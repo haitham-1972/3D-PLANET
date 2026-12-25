@@ -280,10 +280,22 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
   // the motion sensor is asked on the first "Take a photo" tap
   const motionAsked = useRef(false);
   const frameRef = useRef<HTMLDivElement>(null);
+  // shown under the frame when the camera fails: the error and the browser, so a screenshot tells us the cause
+  const [diag, setDiag] = useState("");
+  useEffect(() => {
+    const on = (e: ErrorEvent | PromiseRejectionEvent) => {
+      const r = "reason" in e ? e.reason : e.error;
+      setDiag(`${r?.name || "Error"}: ${(r?.message || ("message" in e ? e.message : "")).slice(0, 120)}`);
+    };
+    window.addEventListener("error", on); window.addEventListener("unhandledrejection", on);
+    return () => { window.removeEventListener("error", on); window.removeEventListener("unhandledrejection", on); };
+  }, []);
   const start = async () => {
-    frameRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    if (cam !== "on" && !(await openCam())) return;
-    setScanning(true); markNext(look(true));
+    try {
+      frameRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (cam !== "on" && !(await openCam())) return;
+      setScanning(true); markNext(look(true));
+    } catch (e) { setDiag(`${(e as Error)?.name}: ${(e as Error)?.message}`); }
   };
   const shoot = () => {
     if (!motionAsked.current) { motionAsked.current = true; askMotionPermission(); }
@@ -368,6 +380,11 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
         )}
       </div>
 
+      {(cam === "denied" || diag) && (
+        <p dir="ltr" className="-mt-3 break-all text-center font-mono text-[10px] text-muted lg:col-span-2">
+          {camErr || "-"}{diag ? ` · ${diag}` : ""} · {typeof navigator !== "undefined" ? (navigator.userAgent.match(/(SamsungBrowser|Chrome|CriOS|Firefox|FxiOS|Version)\/[\d.]+/g) || []).join(" ") : ""}{typeof window !== "undefined" && !window.isSecureContext ? " · insecure" : ""}
+        </p>
+      )}
       {/* readings, tips, progress, buttons */}
       <div className="mx-auto w-full max-w-[520px] space-y-3 lg:max-w-none">
         <div className="rounded-2xl border border-line bg-card p-4">
