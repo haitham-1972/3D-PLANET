@@ -40,6 +40,7 @@ const BINS = 36; // 10° each
 export default function ScanPage() {
   const { t } = useLang();
   const [stage, setStage] = useState<Stage>("capture");
+  useEffect(() => { document.documentElement.setAttribute("data-ready", "1"); }, []); // the load-error notice in the layout checks this
   const [frames, setFrames] = useState<Blob[]>([]);
   const [result, setResult] = useState<PipelineResult | null>(null);
   const [model, setModel] = useState<Model3D | null>(null);
