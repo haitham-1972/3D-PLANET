@@ -147,8 +147,11 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
     const v = video.current;
     if (!v || !v.videoWidth) return { moved: 0, dark: false };
     canvas.current ??= document.createElement("canvas");
-    const W = Math.min(1920, v.videoWidth); /* full detail; the 4 sharpest are shrunk to 1600 px before sending */ const c = canvas.current; c.width = W; c.height = Math.round((W * v.videoHeight) / v.videoWidth);
-    c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+    // keep only the middle of the view, where the target circles are: the object (or the face) gets all the pixels,
+    // and wide webcam frames stop filling the model with shoulders, walls and furniture
+    const vw = v.videoWidth, vh = v.videoHeight, side = Math.round(Math.min(vw, vh) * 0.9);
+    const c = canvas.current; c.width = c.height = Math.min(1600, side);
+    c.getContext("2d")!.drawImage(v, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, c.width, c.height);
     thumbC.current ??= document.createElement("canvas");
     const a = analyse(c, thumbC.current, lastThumb.current);
     lastThumb.current = a.g; setLive(a.live);
@@ -366,6 +369,7 @@ function Capture({ onFiles, onUpload }: { onFiles: (f: File[]) => void; onUpload
             <li>• {t("استعمل إضاءة قوية", "Use bright light")}</li>
             <li>• {t("خلّيك على بعد 40 إلى 60 سم", "Keep 40-60 cm away")}</li>
             <li>• {t("تحرّك ببطء حوالين الغرض", "Move slowly around the object")}</li>
+            <li>• {t("لوجه أو شخص: خلّي حدا تاني يصوّر ويلف حواليك بالتلفون، والوجه والراس بنص الدواير", "For a face: have someone else walk round you with the phone, head inside the circles")}</li>
           </ul>
           <div className="mt-3 flex justify-between text-sm font-bold"><span>{t("تقدّم المسح", "Scan progress")}</span><span dir="ltr">{pct}%</span></div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-gradient-to-l from-orange-500 to-amber-400 transition-all" style={{ width: `${pct}%` }} /></div>

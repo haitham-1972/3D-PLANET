@@ -11,8 +11,13 @@ import { fal } from "@fal-ai/client";
 
 const MESHY = process.env.FAL_MULTI_IMAGE_TO_3D_MODEL || "meshy/v7.5/multi-image-to-3d";
 const HUNYUAN = process.env.FAL_IMAGE_TO_3D_MODEL || "fal-ai/hunyuan-3d/v3.1/pro/image-to-3d";
-// the job id the page gets carries which model made it: "m_<id>" Meshy, "h_<id>" Hunyuan
-const modelOf = (id: string) => (id.startsWith("h_") ? HUNYUAN : MESHY);
+const RODIN = process.env.FAL_RODIN_MODEL || "fal-ai/hyper3d/rodin/v2.5";
+// the job id the page gets carries which model made it: "m_<id>" Meshy, "h_<id>" Hunyuan, "r_<id>" Rodin
+const modelOf = (id: string) => (id.startsWith("h_") ? HUNYUAN : id.startsWith("r_") ? RODIN : MESHY);
+// which engine builds the model: env SCAN3D_ENGINE (meshy | rodin | hunyuan); the admin can force one per request to compare
+const ENGINES = ["meshy", "rodin", "hunyuan"] as const;
+type Engine = (typeof ENGINES)[number];
+const DEFAULT_ENGINE: Engine = (ENGINES as readonly string[]).includes(process.env.SCAN3D_ENGINE || "") ? (process.env.SCAN3D_ENGINE as Engine) : "meshy";
 const MAX_BYTES = 4 * 1024 * 1024;     // per photo, after the browser has shrunk it
 const DAILY_LIMIT = Number(process.env.SCAN3D_DAILY_LIMIT_PER_IP || 5);
 
@@ -55,6 +60,25 @@ async function post(req: Request) {
   if (!views.length) views = [form.get("front"), form.get("back")].filter(ok);
   if (!views.length) return Response.json({ error: "bad_image" }, { status: 400 });
   const urls = await Promise.all(views.map((v) => fal.storage.upload(v)));
+  const forced = form.get("engine"), admin = form.get("admin") === (process.env.ADMIN_PASSWORD || process.env.NEXT_PUBLIC_ADMIN_PASSWORD || "1234");
+  const engine: Engine = admin && typeof forced === "string" && (ENGINES as readonly string[]).includes(forced) ? (forced as Engine) : DEFAULT_ENGINE;
+
+  if (engine === "hunyuan") return hunyuan(urls);
+  if (engine === "rodin") {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { request_id } = await fal.queue.submit(RODIN as any, { input: {
+        image_urls: urls.slice(0, 5),
+        tier: "Gen-2.5-High",
+        geometry_file_format: "glb",
+        material: "None",            // shape only: we print in filament colours
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any });
+      return Response.json({ id: `r_${request_id}` });
+    } catch (e) {
+      console.error("scan3d rodin submit failed, using Meshy", (e as Error).message);
+    }
+  }
 
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -69,6 +93,10 @@ async function post(req: Request) {
   } catch (e) {
     console.error("scan3d meshy submit failed, using Hunyuan", (e as Error).message);
   }
+  return hunyuan(urls);
+}
+
+async function hunyuan(urls: string[]) {
   const input: Record<string, unknown> = { input_image_url: urls[0], generate_type: "Geometry" };
   if (urls.length >= 3) input.back_image_url = urls[2]; // views go round the object: the 3rd of 4 is the back
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -86,7 +114,7 @@ async function get(req: Request) {
   if (!ready()) return Response.json({ error: "not_configured" }, { status: 501 });
   const id = q.get("id");
   if (!id || !/^[\w-]{8,80}$/.test(id)) return Response.json({ error: "bad_id" }, { status: 400 });
-  const model = modelOf(id), requestId = id.replace(/^[mh]_/, "");
+  const model = modelOf(id), requestId = id.replace(/^[mhr]_/, "");
   const st = await fal.queue.status(model, { requestId });
   if (st.status !== "COMPLETED") {
     return Response.json({ status: st.status, position: "queue_position" in st ? st.queue_position : undefined });
